@@ -36,7 +36,11 @@ import type { FileChangeService } from '../services/fileChangeService';
 import type { ConversationService } from '../services/conversationService';
 import type { PursuitService } from '../services/pursuitService';
 import { workpadQuerySchema } from '../tools/pursuits/workpad';
-import { MAX_PURSUIT_CONCURRENCY, MAX_AI_CONCURRENCY } from '../../shared/limits';
+import {
+  MAX_PURSUIT_CONCURRENCY,
+  MAX_AI_CONCURRENCY,
+  modelSerializationSchema,
+} from '../../shared/limits';
 import { z } from 'zod';
 import type { BrowserService } from '../services/browserService';
 import { browserDefinition } from '../tools/browser/definition';
@@ -326,6 +330,7 @@ export function createRoutes({
           .object({
             pursuitConcurrency: z.number().int().min(1).max(MAX_PURSUIT_CONCURRENCY).optional(),
             aiConcurrency: z.number().int().min(1).max(MAX_AI_CONCURRENCY).optional(),
+            modelSerialization: modelSerializationSchema.optional(),
           })
           .strict()
           .parse(await jsonBody(request));

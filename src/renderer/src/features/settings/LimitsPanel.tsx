@@ -7,14 +7,21 @@ import {
   MAX_PURSUIT_CONCURRENCY,
   DEFAULT_AI_CONCURRENCY,
   MAX_AI_CONCURRENCY,
+  DEFAULT_MODEL_SERIALIZATION,
+  type ModelSerializationSettings,
 } from '../../../../shared/limits';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useAIActivity } from '../../services/aiActivityStore';
+import { ModelSerializationCard } from './ModelSerializationCard';
 
 export function LimitsPanel() {
   const pressure = useAIActivity().memoryPressure || [];
   const [saved, setSaved] = useState<number | null>(null);
   const [aiSaved, setAISaved] = useState<number | null>(null);
+  const [serialization, setSerialization] = useState<ModelSerializationSettings>(
+    DEFAULT_MODEL_SERIALIZATION,
+  );
+  const [serializationSaved, setSerializationSaved] = useState(DEFAULT_MODEL_SERIALIZATION);
   const [aiValue, setAIValue] = useState(String(DEFAULT_AI_CONCURRENCY));
   const [value, setValue] = useState(String(DEFAULT_PURSUIT_CONCURRENCY));
   const [error, setError] = useState('');
@@ -31,6 +38,8 @@ export function LimitsPanel() {
           setAIValue(String(result.aiConcurrency));
           setSaved(result.pursuitConcurrency);
           setValue(String(result.pursuitConcurrency));
+          setSerialization(result.modelSerialization ?? DEFAULT_MODEL_SERIALIZATION);
+          setSerializationSaved(result.modelSerialization ?? DEFAULT_MODEL_SERIALIZATION);
           setError('');
         }
       })
@@ -62,9 +71,11 @@ export function LimitsPanel() {
       const result = await limitsService.save({
         pursuitConcurrency: parsed,
         aiConcurrency: aiParsed,
+        modelSerialization: serialization,
       });
       setSaved(result.pursuitConcurrency);
       setAISaved(result.aiConcurrency);
+      setSerializationSaved(result.modelSerialization);
       setNotice('Saved. The shared schedulers now use these limits.');
     } catch (caught) {
       setError(errorText(caught));
@@ -254,6 +265,14 @@ export function LimitsPanel() {
             )}
           </div>
         </div>
+        <ModelSerializationCard
+          value={serialization}
+          disabled={saved === null || saving}
+          onChange={(next) => {
+            setSerialization(next);
+            setNotice('');
+          }}
+        />
         <button
           type="submit"
           className="button button--primary"
@@ -261,7 +280,9 @@ export function LimitsPanel() {
             !valid ||
             !aiValid ||
             saved === null ||
-            (parsed === saved && aiParsed === aiSaved) ||
+            (parsed === saved &&
+              aiParsed === aiSaved &&
+              JSON.stringify(serialization) === JSON.stringify(serializationSaved)) ||
             saving
           }
         >

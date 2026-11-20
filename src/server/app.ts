@@ -157,6 +157,7 @@ export function createApiServer(options: ApiOptions = {}) {
     const ai = new AIConcurrency(
       () => limits.get().aiConcurrency,
       (id) => workspaceRepository.find(id)?.name || 'Deleted workspace',
+      () => limits.get().modelSerialization,
     );
     const providers = new ProviderService(
       providerRepository,

@@ -92,6 +92,7 @@ it('shares appearance, existing public base URL and limits when switching backen
   expect(await (await request('/limits')).json()).toEqual({
     pursuitConcurrency: 9,
     aiConcurrency: 4,
+    modelSerialization: { enabled: false, models: [] },
   });
   expect(await (await request('/capabilities/settings')).json()).toMatchObject({
     publicBaseUrl: 'https://mukai.example',

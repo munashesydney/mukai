@@ -15,6 +15,7 @@ export function AIQueueNotice({ conversationId }: { conversationId: string }) {
   const work = index >= 0 ? state.queued[index] : activeRetry;
   const pressure = work?.memoryPressure;
   const retry = work?.memoryRetry;
+  const selectedModelWait = index >= 0 && work?.queueReason === 'selected-model';
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!pressure?.cooldownUntil || index < 0) return;
@@ -52,12 +53,16 @@ export function AIQueueNotice({ conversationId }: { conversationId: string }) {
                 : 'Retrying after memory rejection'
               : pressure
                 ? 'Waiting for memory recovery'
-                : index >= 0
-                  ? 'Queued'
-                  : 'Pursuit queued'}
+                : selectedModelWait
+                  ? 'Waiting for another selected model to finish'
+                  : index >= 0
+                    ? 'Queued'
+                    : 'Pursuit queued'}
           </strong>
           <span>
-            {pressure || retry ? (
+            {selectedModelWait && !pressure && !retry ? (
+              'Selected models run one at a time'
+            ) : pressure || retry ? (
               <>
                 {seconds > 0
                   ? `Retry in ${seconds}s`

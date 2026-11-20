@@ -2,6 +2,7 @@ export type AIWorkKind = 'chat' | 'pursuit' | 'memory' | 'compaction' | 'connect
 export interface AIWorkContext {
   providerId?: string;
   providerName?: string;
+  modelId?: string;
   memoryRetry?: { attempt: number; maxAttempts: number; phase: 'retry' | 'compaction' };
   workspaceId?: string;
   botId?: string;
@@ -10,6 +11,7 @@ export interface AIWorkContext {
   kind: AIWorkKind;
 }
 export interface AIWork extends AIWorkContext {
+  queueReason?: 'selected-model';
   memoryPressure?: AIMemoryPressure;
   id: string;
   queuedAt: string;

@@ -54,6 +54,7 @@ export class PursuitService {
       this.settings?.get() || {
         pursuitConcurrency: DEFAULT_PURSUIT_CONCURRENCY,
         aiConcurrency: DEFAULT_AI_CONCURRENCY,
+        modelSerialization: { enabled: false, models: [] },
       }
     );
   }

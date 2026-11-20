@@ -39,29 +39,73 @@ afterEach(async () => {
 });
 
 it('defaults to four globally, validates and persists updates, and preserves the independent pursuit limit', async () => {
-  expect((await request('/limits')).data).toEqual({ aiConcurrency: 4, pursuitConcurrency: 5 });
+  expect((await request('/limits')).data).toEqual({
+    aiConcurrency: 4,
+    pursuitConcurrency: 5,
+    modelSerialization: { enabled: false, models: [] },
+  });
   for (const value of [0, -1, 1.5, 51, '4'])
     expect((await request('/limits', { aiConcurrency: value })).status).toBe(400);
   expect((await request('/limits', { aiConcurrency: 2 })).data).toEqual({
     aiConcurrency: 2,
     pursuitConcurrency: 5,
+    modelSerialization: { enabled: false, models: [] },
   });
   expect((await request('/limits', { pursuitConcurrency: 3 })).data).toEqual({
     aiConcurrency: 2,
     pursuitConcurrency: 3,
+    modelSerialization: { enabled: false, models: [] },
   });
   await api.shutdown();
   api.server.closeAllConnections();
   await new Promise<void>((done) => api.server.close(() => done()));
   api.dispose();
   api = await startApiServer(0, { dataDir: dir, memoryExtractor: async () => ({ facts: [] }) });
-  expect((await request('/limits')).data).toEqual({ aiConcurrency: 2, pursuitConcurrency: 3 });
+  expect((await request('/limits')).data).toEqual({
+    aiConcurrency: 2,
+    pursuitConcurrency: 3,
+    modelSerialization: { enabled: false, models: [] },
+  });
   expect((await request<AIActivity>('/ai-activity')).data).toMatchObject({
     limit: 2,
     running: [],
     queued: [],
   });
   expect((await fetch(api.url + '/ai-activity')).status).toBe(401);
+});
+
+it('validates model serialization, preserves it on partial updates and persists selections while disabled', async () => {
+  for (const modelSerialization of [
+    null,
+    { enabled: true },
+    { enabled: 'true', models: [] },
+    { enabled: true, models: [{ providerId: '', modelId: 'qwen' }] },
+    { enabled: true, models: [{ providerId: 'local', modelId: '  ' }] },
+    { enabled: true, models: [{ providerId: 'local', modelId: 'qwen', extra: true }] },
+    { enabled: true, models: [], extra: true },
+  ])
+    expect((await request('/limits', { modelSerialization })).status).toBe(400);
+  const models = [
+    { providerId: 'local', modelId: 'qwen' },
+    { providerId: 'local', modelId: 'deepseek' },
+  ];
+  expect(
+    (await request('/limits', { modelSerialization: { enabled: true, models } })).data,
+  ).toMatchObject({ aiConcurrency: 4, modelSerialization: { enabled: true, models } });
+  expect((await request('/limits', { aiConcurrency: 2 })).data).toMatchObject({
+    aiConcurrency: 2,
+    modelSerialization: { enabled: true, models },
+  });
+  await request('/limits', { modelSerialization: { enabled: false, models } });
+  await api.shutdown();
+  api.server.closeAllConnections();
+  await new Promise<void>((done) => api.server.close(() => done()));
+  api.dispose();
+  api = await startApiServer(0, { dataDir: dir, memoryExtractor: async () => ({ facts: [] }) });
+  expect((await request('/limits')).data).toMatchObject({
+    aiConcurrency: 2,
+    modelSerialization: { enabled: false, models },
+  });
 });
 
 it('reports working workspaces during tool calls without a provider request and clears finished responses', async () => {
@@ -109,6 +153,127 @@ it('reports working workspaces during tool calls without a provider request and 
   messages.finish(other, 'Stopped', 'stopped', null, '', []);
   expect((await request<AIActivity>('/ai-activity')).data.workingWorkspaceIds).toEqual([]);
 });
+
+it('queues selected models in real streamed chats, admits unrestricted models and applies a live switch-off', async () => {
+  const responses: { model: string; response: ServerResponse }[] = [];
+  const provider = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    responses.push({ model: JSON.parse(body).model, response: res });
+  });
+  await new Promise<void>((done) => provider.listen(0, '127.0.0.1', done));
+  const post = async <T>(path: string, body: unknown) => {
+    const response = await fetch(api.url + path, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${api.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    expect(response.ok).toBe(true);
+    return (await response.json()) as T;
+  };
+  const work: Promise<string>[] = [];
+  try {
+    const models = ['qwen', 'deepseek', 'small'].map((id) => ({
+      id,
+      name: id,
+      contextWindowTokens: 262144,
+      maxOutputTokens: 4096,
+      supportsImages: false,
+    }));
+    const config = {
+      name: 'Local fixture',
+      kind: 'compatible',
+      baseUrl: `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`,
+      defaultModel: 'qwen',
+      isDefault: true,
+      supportsImages: false,
+      apiKey: 'fixture',
+      models,
+    };
+    const local = await post<ProviderSettings>('/providers', config);
+    const cloud = await post<ProviderSettings>('/providers', {
+      ...config,
+      name: 'Cloud fixture',
+      isDefault: false,
+    });
+    const modelSerialization = {
+      enabled: true,
+      models: [
+        { providerId: local.id, modelId: 'qwen' },
+        { providerId: local.id, modelId: 'deepseek' },
+      ],
+    };
+    expect((await request('/limits', { modelSerialization })).status).toBe(200);
+    const bots: Bot[] = [];
+    for (const [providerId, model] of [
+      [local.id, 'qwen'],
+      [local.id, 'deepseek'],
+      [local.id, 'small'],
+      [cloud.id, 'qwen'],
+    ]) {
+      bots.push(
+        await post<Bot>('/bots', {
+          name: `Bot ${bots.length}`,
+          role: 'Assistant',
+          instructions: 'Answer.',
+          providerId,
+          model,
+          supportsImages: null,
+          avatar: 'nova',
+          workspaceId: 'default',
+        }),
+      );
+    }
+    const start = (index: number) =>
+      work.push(
+        fetch(api.url + `/bots/${bots[index].id}/chat`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${api.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestId: randomUUID(), text: 'Check', attachmentIds: [] }),
+        }).then((response) => response.text()),
+      );
+    start(0);
+    await vi.waitFor(() => expect(responses.map((item) => item.model)).toEqual(['qwen']));
+    start(1);
+    await vi.waitFor(async () =>
+      expect((await request<AIActivity>('/ai-activity')).data.queued).toMatchObject([
+        { modelId: 'deepseek', queueReason: 'selected-model' },
+      ]),
+    );
+    start(2);
+    await vi.waitFor(() => expect(responses.map((item) => item.model)).toEqual(['qwen', 'small']));
+    start(3);
+    await vi.waitFor(() =>
+      expect(responses.map((item) => item.model)).toEqual(['qwen', 'small', 'qwen']),
+    );
+    expect((await request<AIActivity>('/ai-activity')).data).toMatchObject({
+      limit: 4,
+      queued: [{ modelId: 'deepseek', queueReason: 'selected-model' }],
+    });
+    expect((await request<AIActivity>('/ai-activity')).data.running).toHaveLength(3);
+    await request('/limits', { modelSerialization: { ...modelSerialization, enabled: false } });
+    await vi.waitFor(() =>
+      expect(responses.map((item) => item.model)).toEqual(['qwen', 'small', 'qwen', 'deepseek']),
+    );
+    expect((await request<AIActivity>('/ai-activity')).data.queued).toEqual([]);
+    for (const { model, response } of responses) {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.end(
+        `data: ${JSON.stringify({ id: 'done', model, choices: [{ index: 0, delta: { content: 'Finished.' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+      );
+    }
+    await Promise.all(work);
+    expect((await request<AIActivity>('/ai-activity')).data).toMatchObject({
+      running: [],
+      queued: [],
+    });
+  } finally {
+    await api.shutdown();
+    provider.closeAllConnections();
+    await new Promise<void>((done) => provider.close(() => done()));
+    await Promise.allSettled(work);
+  }
+}, 20000);
 
 it('queues actual chats across workspaces, shows their owners, cancels a queued chat, and admits the next one', async () => {
   const responses: ServerResponse[] = [];

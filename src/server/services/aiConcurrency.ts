@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { LanguageModelMiddleware } from 'ai';
 import type { AIActivity, AIWork, AIWorkContext, AIMemoryPressure } from '../../shared/aiActivity';
-import { DEFAULT_AI_CONCURRENCY } from '../../shared/limits';
+import {
+  DEFAULT_AI_CONCURRENCY,
+  DEFAULT_MODEL_SERIALIZATION,
+  type ModelSerializationSettings,
+} from '../../shared/limits';
 import {
   isProviderMemoryError,
   MEMORY_RETRY_DELAYS,
@@ -109,8 +113,24 @@ export class AIConcurrency {
   constructor(
     private capacity: () => number = () => DEFAULT_AI_CONCURRENCY,
     private workspaceName: (id: string) => string = (id) => id,
+    private serialization: () => ModelSerializationSettings = () => DEFAULT_MODEL_SERIALIZATION,
   ) {}
+  private selected(work: AIWorkContext, settings: ModelSerializationSettings) {
+    return (
+      settings.enabled &&
+      settings.models.some(
+        (model) => model.providerId === work.providerId && model.modelId === work.modelId,
+      )
+    );
+  }
+  private blockedBySelectedModel(work: AIWorkContext, settings: ModelSerializationSettings) {
+    return (
+      this.selected(work, settings) &&
+      [...this.active.values()].some((entry) => this.selected(entry.work, settings))
+    );
+  }
   snapshot(): AIActivity {
+    const serialization = this.serialization();
     return {
       limit: this.capacity(),
       running: [...this.active.values()].map((entry) => ({
@@ -119,6 +139,9 @@ export class AIConcurrency {
       })),
       queued: this.queue.map((entry) => ({
         ...entry.work,
+        ...(this.blockedBySelectedModel(entry.work, serialization)
+          ? { queueReason: 'selected-model' as const }
+          : {}),
         ...(this.pressureInfo(entry.work) ? { memoryPressure: this.pressureInfo(entry.work) } : {}),
       })),
       ...(this.pressure.size
@@ -181,6 +204,7 @@ export class AIConcurrency {
       kind: meta.kind,
       providerId: meta.providerId,
       providerName: meta.providerName,
+      modelId: meta.modelId,
       memoryRetry: meta.memoryRetry,
       workspaceId: meta.workspaceId,
       botId: meta.botId,
@@ -238,8 +262,10 @@ export class AIConcurrency {
   drain() {
     clearTimeout(this.wakeTimer);
     if (this.closed) return;
+    const serialization = this.serialization();
     while (this.active.size < this.capacity()) {
       const index = this.queue.findIndex(({ work }) => {
+        if (this.blockedBySelectedModel(work, serialization)) return false;
         const key = this.providerKey(work),
           state = this.pressure.get(key);
         if (!state) return true;

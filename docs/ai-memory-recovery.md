@@ -12,6 +12,18 @@ With a limit of one, another chat waits while the current model request generate
 
 The inline notice appears after the latest message in the waiting chat and scrolls with its history. It shows queue position, running workspaces, and a link to Limits. Ordinary queue waiting does not consume the chat's provider watchdog budget.
 
+## Selected models running one at a time
+
+**Settings → Limits → Run selected models one at a time** adds a shared restriction for the models you check. It is off by default. Models are listed by provider, and selections are saved across restarts, including when the switch is off.
+
+When enabled, only one request to any selected model can generate at once, including multiple requests to the same selected model. This applies across workspaces to chats, pursuits, memory extraction, compaction, and connection tests. Selections identify a provider and model together; a cloud model with the same model ID is independent unless selected too.
+
+Unselected local and cloud models can continue alongside the selected request, within the overall AI limit. They can pass a selected request that is waiting for its turn. Eligible requests keep their queue order. The waiting chat shows **Waiting for another selected model to finish**.
+
+Saving applies the rule immediately to new admissions. Running requests finish normally; switching the restriction off lets waiting requests use available capacity. Tools and delegated waits still release inference slots between model steps.
+
+This prevents overlapping generation submitted through Mukai. Your local model server controls when models unload from memory; the setting does not unload models or coordinate requests from other apps.
+
 ## What triggers memory recovery
 
 Mukai recognizes provider memory-protection errors before streaming starts and errors delivered during streaming. Supported structured codes include:

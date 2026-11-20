@@ -4,6 +4,7 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { z } from 'zod';
 import { AIConcurrency } from './aiConcurrency';
 import { MemoryRecoveryExhaustedError } from './memoryRecovery';
+import type { ModelSerializationSettings } from '../../shared/limits';
 
 afterEach(() => vi.useRealTimers());
 
@@ -15,6 +16,131 @@ function deferred() {
   return { promise, resolve };
 }
 const signal = () => new AbortController().signal;
+
+it('serializes selected models across workspaces and kinds while unrestricted local and cloud work bypasses them', async () => {
+  const pool = new AIConcurrency(
+    () => 4,
+    undefined,
+    () => ({
+      enabled: true,
+      models: [
+        { providerId: 'local', modelId: 'qwen' },
+        { providerId: 'second-local', modelId: 'deepseek' },
+      ],
+    }),
+  );
+  const gates = Array.from({ length: 6 }, deferred);
+  const order: number[] = [];
+  const contexts = [
+    { kind: 'chat', providerId: 'local', modelId: 'qwen', workspaceId: 'one' },
+    { kind: 'compaction', providerId: 'second-local', modelId: 'deepseek', workspaceId: 'two' },
+    { kind: 'memory', providerId: 'local', modelId: 'qwen', workspaceId: 'three' },
+    { kind: 'chat', providerId: 'local', modelId: 'small' },
+    { kind: 'connection', providerId: 'cloud', modelId: 'qwen' },
+    { kind: 'pursuit', providerId: 'cloud', modelId: 'other' },
+  ] as const;
+  const jobs = contexts.map((context, i) =>
+    pool.run(context, signal(), async () => {
+      order.push(i);
+      await gates[i].promise;
+    }),
+  );
+  await vi.waitFor(() => expect(order).toEqual([0, 3, 4, 5]));
+  expect(pool.snapshot().running).toHaveLength(4);
+  expect(pool.snapshot().queued).toMatchObject([
+    { modelId: 'deepseek', queueReason: 'selected-model' },
+    { modelId: 'qwen', queueReason: 'selected-model' },
+  ]);
+  gates[0].resolve();
+  await vi.waitFor(() => expect(order).toEqual([0, 3, 4, 5, 1]));
+  gates[1].resolve();
+  await vi.waitFor(() => expect(order).toEqual([0, 3, 4, 5, 1, 2]));
+  gates.forEach((gate) => gate.resolve());
+  await Promise.all(jobs);
+  expect(pool.snapshot()).toMatchObject({ running: [], queued: [] });
+});
+
+it('applies model selection changes live without interrupting active requests and keeps the overall limit', async () => {
+  let settings: ModelSerializationSettings = {
+    enabled: false,
+    models: [{ providerId: 'local', modelId: 'qwen' }],
+  };
+  const pool = new AIConcurrency(
+    () => 3,
+    undefined,
+    () => settings,
+  );
+  const gates = Array.from({ length: 5 }, deferred);
+  const order: number[] = [];
+  const start = (i: number) =>
+    pool.run({ kind: 'chat', providerId: 'local', modelId: 'qwen' }, signal(), async () => {
+      order.push(i);
+      await gates[i].promise;
+    });
+  const jobs = [start(0), start(1)];
+  settings = { ...settings, enabled: true };
+  pool.drain();
+  jobs.push(start(2));
+  await vi.waitFor(() => expect(order).toEqual([0, 1]));
+  gates[0].resolve();
+  await jobs[0];
+  expect(pool.snapshot()).toMatchObject({
+    running: [{ modelId: 'qwen' }],
+    queued: [{ queueReason: 'selected-model' }],
+  });
+  settings = { ...settings, models: [] };
+  pool.drain();
+  await vi.waitFor(() => expect(order).toEqual([0, 1, 2]));
+  settings = { enabled: false, models: [{ providerId: 'local', modelId: 'qwen' }] };
+  pool.drain();
+  jobs.push(start(3), start(4));
+  await vi.waitFor(() => expect(order).toEqual([0, 1, 2, 3]));
+  expect(pool.snapshot().running).toHaveLength(3);
+  expect(pool.snapshot().queued[0].queueReason).toBeUndefined();
+  gates.forEach((gate) => gate.resolve());
+  await Promise.all(jobs);
+});
+
+it('removes canceled selected waiters, releases failed work and wakes queued models when switched off', async () => {
+  let enabled = true;
+  const pool = new AIConcurrency(
+    () => 4,
+    undefined,
+    () => ({
+      enabled,
+      models: [{ providerId: 'local', modelId: 'qwen' }],
+    }),
+  );
+  const context = { kind: 'memory' as const, providerId: 'local', modelId: 'qwen' };
+  const firstGate = deferred(),
+    secondGate = deferred();
+  const first = pool
+    .run(context, signal(), async () => {
+      await firstGate.promise;
+      throw new Error('Failed');
+    })
+    .catch((error) => error);
+  const controller = new AbortController();
+  const canceled = pool
+    .run(context, controller.signal, async () => {
+      throw new Error('Must not start');
+    })
+    .catch((error) => error);
+  const next = pool.run(context, signal(), () => secondGate.promise);
+  controller.abort(new Error('Canceled'));
+  expect(await canceled).toMatchObject({ message: 'Canceled' });
+  expect(pool.snapshot().queued).toHaveLength(1);
+  firstGate.resolve();
+  expect(await first).toMatchObject({ message: 'Failed' });
+  await vi.waitFor(() => expect(pool.snapshot().running).toHaveLength(1));
+  const third = pool.run(context, signal(), async () => 'unblocked');
+  expect(pool.snapshot().queued).toHaveLength(1);
+  enabled = false;
+  pool.drain();
+  expect(await third).toBe('unblocked');
+  secondGate.resolve();
+  await next;
+});
 
 it('cools a shared provider, leaves saved limits intact, admits other providers and restores capacity gradually', async () => {
   vi.useFakeTimers();

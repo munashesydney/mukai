@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium, type Browser } from 'playwright-core';
 import type { AIActivity, AIWork, AIMemoryPressure } from '../src/shared/aiActivity';
+import type { LimitsSettings } from '../src/shared/limits';
 
 async function main() {
   const directory = await mkdtemp(join(tmpdir(), 'mukai-ai-queue-ui-'));
@@ -34,9 +35,37 @@ async function main() {
     ],
     queued: [task('five', 'Main', 'chat', 'main'), task('six', 'Main', 'pursuit', 'pursuit')],
   };
-  let limits = { aiConcurrency: 4, pursuitConcurrency: 5 };
+  let limits: LimitsSettings = {
+    aiConcurrency: 4,
+    pursuitConcurrency: 5,
+    modelSerialization: { enabled: false, models: [] },
+  };
   const server = createServer(async (req, res) => {
     const path = new URL(req.url || '/', 'http://localhost').pathname;
+    if (path === '/api/providers') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify([
+          {
+            id: 'local',
+            name: 'Local server',
+            defaultModel: 'qwen',
+            models: [
+              { id: 'qwen', name: 'Qwen Flash' },
+              { id: 'deepseek', name: 'DeepSeek local' },
+              { id: 'small', name: 'Small local model' },
+            ],
+          },
+          {
+            id: 'cloud',
+            name: 'Cloud provider',
+            defaultModel: 'qwen',
+            models: [{ id: 'qwen', name: 'Qwen cloud' }],
+          },
+        ]),
+      );
+      return;
+    }
     if (path === '/api/ai-activity' || path === '/api/limits') {
       if (req.method === 'PUT') {
         let text = '';
@@ -132,9 +161,24 @@ async function main() {
     await page.screenshot({ path: join(output, 'mobile.png'), fullPage: true });
     await page.getByRole('link', { name: 'Change limits in Settings' }).first().click();
     await page.locator('#ai-concurrency:not([disabled])').waitFor();
+    const toggle = page.getByRole('switch', { name: 'Run selected models one at a time' });
+    assert.equal(await toggle.isChecked(), false);
+    await toggle.check();
+    await page.getByRole('checkbox', { name: /^Qwen Flash/ }).check();
+    await page.getByRole('checkbox', { name: /^DeepSeek local/ }).check();
+    assert.equal(
+      await page.getByRole('checkbox', { name: /^Small local model/ }).isChecked(),
+      false,
+    );
+    assert.equal(await page.getByRole('checkbox', { name: /^Qwen cloud/ }).isChecked(), false);
     await page.setViewportSize({ width: 1000, height: 850 });
     await page.screenshot({ path: join(output, 'limits-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
+    assert(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    await page
+      .locator('.limits-model-card')
+      .screenshot({ path: join(output, 'model-selection-mobile.png') });
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: join(output, 'limits-mobile.png'), fullPage: true });
     assert.equal(await page.locator('#ai-concurrency').inputValue(), '4');
     await page.locator('#ai-concurrency').fill('0');
@@ -146,12 +190,39 @@ async function main() {
     await page.locator('#pursuit-concurrency').fill('3');
     await page.getByRole('button', { name: 'Save limit', exact: true }).click();
     await page.getByText('Saved. The shared schedulers now use these limits.').waitFor();
-    assert.deepEqual(limits, { aiConcurrency: 6, pursuitConcurrency: 3 });
+    assert.deepEqual(limits, {
+      aiConcurrency: 6,
+      pursuitConcurrency: 3,
+      modelSerialization: {
+        enabled: true,
+        models: [
+          { providerId: 'local', modelId: 'qwen' },
+          { providerId: 'local', modelId: 'deepseek' },
+        ],
+      },
+    });
     await page.reload();
     await page.locator('.ai-queue-notice').first().waitFor();
     await page.getByRole('link', { name: 'Change limits in Settings' }).nth(1).click();
     await page.locator('#ai-concurrency:not([disabled])').waitFor();
     assert.equal(await page.locator('#ai-concurrency').inputValue(), '6');
+    assert.equal(await toggle.isChecked(), true);
+    assert.equal(await page.getByRole('checkbox', { name: /^Qwen Flash/ }).isChecked(), true);
+    assert.equal(await page.getByRole('checkbox', { name: /^DeepSeek local/ }).isChecked(), true);
+    await toggle.uncheck();
+    await page.getByRole('button', { name: 'Save limit', exact: true }).click();
+    await page.getByText('Saved. The shared schedulers now use these limits.').waitFor();
+    assert.equal(limits.modelSerialization.enabled, false);
+    assert.equal(limits.modelSerialization.models.length, 2);
+    await toggle.check();
+    assert.equal(await page.getByRole('checkbox', { name: /^Qwen Flash/ }).isChecked(), true);
+    activity.queued[0].queueReason = 'selected-model';
+    activity.running = activity.running.slice(0, 1);
+    await page.reload();
+    await page.getByText('Waiting for another selected model to finish').waitFor();
+    assert.doesNotMatch(await page.locator('.ai-queue-notice').first().innerText(), /slots busy/);
+    await page.screenshot({ path: join(output, 'selected-model-wait-mobile.png'), fullPage: true });
+    delete activity.queued[0].queueReason;
     const pressure: AIMemoryPressure = {
       providerId: 'omlx',
       providerName: 'oMLX',
@@ -214,7 +285,7 @@ async function main() {
     await page.getByText(/Memory recovery: oMLX/).waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
     console.log(
-      'PASS AI queue UI: inline bottom notices scroll with messages; positions, running workspaces, settings links, limits, cooldown countdowns, retry/compaction explanations and mobile layout.',
+      'PASS AI queue UI: inline notices, limits, model selection and persistence, selected-model waiting, cooldowns, retries, compaction and desktop/mobile layout.',
     );
   } finally {
     await browser?.close();

@@ -525,7 +525,12 @@ export class ProviderService {
         onModelStream = handler;
       },
       ai: this.ai,
-      aiContext: { workspaceId: bot.workspaceId, botId: bot.id, ...this.ai.provider(provider) },
+      aiContext: {
+        workspaceId: bot.workspaceId,
+        botId: bot.id,
+        modelId,
+        ...this.ai.provider(provider),
+      },
       vision: config.supportsImages,
       model: wrapLanguageModel({
         model: this.model(provider, modelId),
@@ -534,6 +539,7 @@ export class ProviderService {
           this.ai.middleware({
             workspaceId: bot.workspaceId,
             botId: bot.id,
+            modelId,
             ...this.ai.provider(provider),
           }),
           runtimeTimeMiddleware(
@@ -646,13 +652,13 @@ export class ProviderService {
       throw new ApiError(400, 'Add a model in Settings before testing this connection.');
     try {
       const result = await this.ai.run(
-        { kind: 'connection', ...this.ai.provider(provider) },
+        { kind: 'connection', modelId, ...this.ai.provider(provider) },
         signal ?? new AbortController().signal,
         () =>
           generateText({
             model: wrapLanguageModel({
               model: this.model(provider, modelId),
-              middleware: this.ai.middleware(this.ai.provider(provider)),
+              middleware: this.ai.middleware({ modelId, ...this.ai.provider(provider) }),
             }),
             prompt: 'Reply with OK.',
             maxOutputTokens: 64,
