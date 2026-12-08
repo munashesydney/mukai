@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Cable, Copy, Eye, EyeOff } from 'lucide-react';
+import { capabilityService } from '../../services/capabilityService';
 import { settingsService } from '../../services/settingsService';
 import { copyText } from '../../services/clipboardService';
 import { errorText } from '../../utils/errors';
@@ -9,6 +10,7 @@ import './ApiPanel.css';
 
 export function ApiPanel() {
   const [baseUrl, setBaseUrl] = useState('');
+  const [publicBaseUrl, setPublicBaseUrl] = useState('');
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -20,6 +22,14 @@ export function ApiPanel() {
       .apiBaseUrl()
       .then((url) => {
         if (active) setBaseUrl(url);
+      })
+      .catch((reason) => {
+        if (active) setError(errorText(reason));
+      });
+    void capabilityService
+      .routeSettings()
+      .then((settings) => {
+        if (active) setPublicBaseUrl(settings.publicBaseUrl);
       })
       .catch((reason) => {
         if (active) setError(errorText(reason));
@@ -48,7 +58,8 @@ export function ApiPanel() {
     return value.token;
   }
 
-  const mcpUrl = baseUrl ? baseUrl + '/mcp' : '';
+  const effectiveBaseUrl = (publicBaseUrl || baseUrl).replace(/\/$/, '');
+  const mcpUrl = effectiveBaseUrl ? effectiveBaseUrl + '/mcp' : '';
 
   return (
     <section className="provider-panel api-settings-panel">
@@ -76,13 +87,13 @@ export function ApiPanel() {
           <div>
             <label htmlFor="mukai-api-base-url">Base URL</label>
             <div className="api-connection-row">
-              <input id="mukai-api-base-url" value={baseUrl} readOnly spellCheck={false} />
+              <input id="mukai-api-base-url" value={effectiveBaseUrl} readOnly spellCheck={false} />
               <button
                 className="button button--secondary"
-                disabled={!baseUrl || busy}
+                disabled={!effectiveBaseUrl || busy}
                 onClick={() =>
                   void action(async () => {
-                    await copyText(baseUrl);
+                    await copyText(effectiveBaseUrl);
                     setNotice('Base URL copied.');
                   })
                 }
@@ -94,6 +105,41 @@ export function ApiPanel() {
             <p className="ai-caption">
               For another device, use an address that reaches this server. Localhost and 127.0.0.1
               only work on the machine running Mukai.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="mukai-api-public-url">Public base URL</label>
+            <div className="api-connection-row">
+              <input
+                id="mukai-api-public-url"
+                type="url"
+                placeholder="https://your-domain.com"
+                value={publicBaseUrl}
+                disabled={busy}
+                spellCheck={false}
+                onChange={(event) => {
+                  setPublicBaseUrl(event.target.value);
+                  setNotice('');
+                }}
+              />
+              <button
+                className="button button--primary"
+                disabled={busy}
+                onClick={() =>
+                  void action(async () => {
+                    const settings = await capabilityService.saveRouteSettings(publicBaseUrl);
+                    setPublicBaseUrl(settings.publicBaseUrl);
+                    setNotice('Public base URL saved.');
+                  })
+                }
+              >
+                Save
+              </button>
+            </div>
+            <p className="ai-caption">
+              The HTTPS origin your tunnel or reverse proxy uses, for example{' '}
+              <code>https://mukai.example.com</code>. Used for the MCP endpoint and custom routes.
+              Leave blank to use the local address.
             </p>
           </div>
           <div>

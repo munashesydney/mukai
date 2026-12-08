@@ -18,9 +18,10 @@ Authorization: Bearer <Mukai token>
 Requests without it receive `401` and `WWW-Authenticate: Bearer`. There is no OAuth flow: clients
 must support a configured static header. Claude Desktop, Claude Code, and most local MCP clients do.
 
-Only loopback hosts and the HTTPS origin configured under **Settings → Capabilities → Public base
-URL** are accepted. To reach `/mcp` from another machine, forward it through the same tunnel or
-reverse proxy used for custom routes; do not bind the backend to a public interface.
+Only loopback hosts and the HTTPS origin configured under **Settings → API** (or **Settings →
+Capabilities → Public base URL**) are accepted. To reach `/mcp` from another machine, forward it
+through the same tunnel or reverse proxy used for custom routes; do not bind the backend to a public
+interface.
 
 ## Tools
 
