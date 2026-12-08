@@ -2,6 +2,7 @@ import type { SkillService } from '../skills/service';
 import type { TelegramService } from './telegramService';
 import { skillTools } from '../tools/skills/execute';
 import type { Bot, ChatActivity, ToolInfo } from '../../shared/ai';
+import { UPLOAD_LIMIT } from '../../shared/ai';
 import {
   toolCatalog,
   toolsForBot,
@@ -25,6 +26,8 @@ import type { CapabilityService } from '../capabilities/service';
 import type { MemoryService } from './memoryService';
 import { memoryTools } from '../tools/memory/execute';
 import { memoryDefinition } from '../tools/memory/definition';
+import type { PinnedNoteService } from './pinnedNoteService';
+import { pinnedNotesTools } from '../tools/pinned-notes/execute';
 import { systemTools } from '../tools/system/execute';
 import { WebSearchService } from './webSearchService';
 import type { AskHandler } from '../tools/ask/execute';
@@ -114,6 +117,10 @@ export class ToolService {
   private memory?: MemoryService;
   attachMemory(service: MemoryService) {
     this.memory = service;
+  }
+  private pinnedNotes?: PinnedNoteService;
+  attachPinnedNotes(service: PinnedNoteService) {
+    this.pinnedNotes = service;
   }
   private capabilities?: CapabilityService;
   attachCapabilities(service: CapabilityService) {
@@ -265,7 +272,9 @@ export class ToolService {
           ? Boolean(this.skills)
           : tool.id === 'memory'
             ? Boolean(this.memory)
-            : tool.id === 'manage_bot'
+            : tool.id === 'pinned_notes'
+              ? Boolean(this.pinnedNotes)
+              : tool.id === 'manage_bot'
               ? Boolean(this.management)
               : tool.id === 'manage_pursuit'
                 ? Boolean(this.pursuits)
@@ -374,7 +383,12 @@ export class ToolService {
       },
       readImage: this.conversationArtifacts
         ? async (input: { attachmentId?: string; artifactId?: string }) => {
-            const source = await this.conversationArtifacts!.bytes(bot.workspaceId, input);
+            const source = await this.conversationArtifacts!.bytes(
+              bot.workspaceId,
+              input,
+              signal,
+              UPLOAD_LIMIT,
+            );
             return { bytes: source.bytes, name: source.metadata.name };
           }
         : undefined,
@@ -432,6 +446,15 @@ export class ToolService {
               conversationId: conversationId!,
               messageId,
               memory: this.memory,
+              signal,
+              onActivity,
+            })
+          : {}),
+        ...(this.pinnedNotes
+          ? pinnedNotesTools({
+              bot,
+              conversationId: conversationId!,
+              pinnedNotes: this.pinnedNotes,
               signal,
               onActivity,
             })

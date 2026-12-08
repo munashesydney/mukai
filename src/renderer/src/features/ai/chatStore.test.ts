@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../../../shared/ai';
+import { UPLOAD_LIMIT } from '../../../../shared/ai';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatState } from '../../models/chat';
@@ -36,6 +37,42 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('Durable chat drafts and transport recovery', () => {
+  it('accepts 100 MiB files and rejects larger or empty files before upload', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json([])),
+    );
+    const { chatStore, useChat } = await import('./chatStore');
+    const { attachmentService } = await import('../../services/attachmentService');
+    const id = 'private:upload-limits';
+    await chatStore.load(id);
+    const upload = vi.spyOn(attachmentService, 'upload').mockResolvedValue({
+      id: 'large',
+      botId: 'scout',
+      messageId: null,
+      name: 'large.wav',
+      kind: 'audio',
+      mediaType: 'audio/wav',
+      size: UPLOAD_LIMIT,
+      warning: null,
+    });
+    const file = (size: number) =>
+      Object.defineProperty(new File(['audio'], 'large.wav'), 'size', { value: size });
+    await chatStore.upload(id, [file(UPLOAD_LIMIT)]);
+    expect(upload).toHaveBeenCalledOnce();
+    await chatStore.upload(id, [file(UPLOAD_LIMIT + 1)]);
+    expect(upload).toHaveBeenCalledOnce();
+    let state!: ChatState;
+    renderToStaticMarkup(
+      createElement(() => {
+        state = useChat(id);
+        return null;
+      }),
+    );
+    expect(state.error).toBe('Each file must be between 1 byte and 100 MB.');
+    await chatStore.upload(id, [file(0)]);
+    expect(upload).toHaveBeenCalledOnce();
+  });
   it('sends references as quoted context, restores them on failure, and clears accepted references', async () => {
     vi.stubGlobal(
       'fetch',

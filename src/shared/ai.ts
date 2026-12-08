@@ -132,6 +132,13 @@ export interface ChatActivity {
   path: string;
   status: 'running' | 'complete' | 'failed' | 'interrupted';
   summary: string;
+  coworker?: {
+    botId: string;
+    botName: string;
+    conversationId: string;
+    requestId: string;
+    kind: 'chat' | 'pursuit';
+  };
   delegation?: {
     botId: string;
     botName: string;
@@ -263,7 +270,8 @@ export interface ProviderTestResult {
   ok: boolean;
   message: string;
 }
-export const UPLOAD_LIMIT = 10 * 1024 * 1024;
+export const UPLOAD_LIMIT_MB = 100;
+export const UPLOAD_LIMIT = UPLOAD_LIMIT_MB * 1024 * 1024;
 export const ATTACHMENT_LIMIT = 4;
 export const ACCEPTED_FILES =
   '.png,.jpg,.jpeg,.webp,.pdf,.docx,.txt,.md,.csv,.json,.html,.xml,.ts,.js,.py,.css,.yaml,.yml,.log,.wav,.mp3,.mp4,.mov';

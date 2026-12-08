@@ -61,7 +61,7 @@ export function AIQueueNotice({ conversationId }: { conversationId: string }) {
           </strong>
           <span>
             {selectedModelWait && !pressure && !retry ? (
-              'Selected models run one at a time'
+              'Waiting for the active model’s requests to finish'
             ) : pressure || retry ? (
               <>
                 {seconds > 0

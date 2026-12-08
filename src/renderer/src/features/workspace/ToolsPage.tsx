@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Globe,
   Image,
+  Pin,
   Puzzle,
   Search,
   Settings2,
@@ -29,6 +30,7 @@ import { CustomCapabilities } from './CustomCapabilities';
 function ToolIcon({ toolId, size = 23 }: { toolId: string; size?: number }) {
   if (toolId === 'skills') return <BookOpen size={size} />;
   if (toolId === 'memory') return <Brain size={size} />;
+  if (toolId === 'pinned_notes') return <Pin size={size} />;
   if (toolId === 'communicate') return <MessageCircleQuestion size={size} />;
   if (toolId === 'conversations') return <Search size={size} />;
   if (toolId === 'manage_pursuit') return <Target size={size} />;
@@ -49,6 +51,8 @@ function toolScopeNote(tool: ToolInfo, folder: string | null, vm = false) {
   if (vm && tool.id.startsWith('register_custom_')) return 'Modules run inside the Linux VM';
   if (tool.id === 'skills') return 'Workspace workflows · Loaded per bot and conversation';
   if (tool.id === 'memory') return 'Workspace memories · Shared by every bot in this workspace';
+  if (tool.id === 'pinned_notes')
+    return 'Per-bot standing notes · Always present in that bot’s system prompt';
   if (tool.id === 'communicate') return 'Questions, approvals and autonomous updates';
   if (tool.id === 'conversations') return 'Workspace conversation and message history';
   if (tool.id === 'manage_pursuit') return 'Manages its own pursuits';

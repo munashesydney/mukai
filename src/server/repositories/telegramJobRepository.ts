@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { splitTelegramText } from '../telegram/commands';
 import { telegramBodyLimit } from '../telegram/presentation';
 import type { Database, Row } from '../db/database';
+import { TelegramContextRepository } from './telegramContextRepository';
 import type {
   TelegramDelivery,
   TelegramJob,
@@ -11,7 +12,10 @@ import type {
 } from '../telegram/types';
 
 export class TelegramJobRepository {
-  constructor(readonly database: Database) {}
+  readonly contexts: TelegramContextRepository;
+  constructor(readonly database: Database) {
+    this.contexts = new TelegramContextRepository(database);
+  }
   offset(connectionId: string) {
     return Number(
       this.database.get('SELECT next_offset FROM telegram_connections WHERE id=?', connectionId)
@@ -84,6 +88,7 @@ export class TelegramJobRepository {
         session.notificationId,
         id,
       );
+    this.contexts.record(this.contexts.remember(session).id, sourceMessageId);
   }
   private project(row: Row): TelegramJob {
     return {
@@ -142,8 +147,8 @@ export class TelegramJobRepository {
     try {
       for (const [index, text] of parts.entries()) {
         this.database.run(
-          `INSERT OR IGNORE INTO telegram_outbox(id,connection_id,chat_id,text,markup_json,reply_to,workspace_id,bot_id,created_at,workspace_event,event_id,edit_message_id,reply_action,media_json)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT OR IGNORE INTO telegram_outbox(id,connection_id,chat_id,text,markup_json,reply_to,workspace_id,bot_id,created_at,workspace_event,event_id,edit_message_id,reply_action,media_json,context_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           index ? `${id}:part:${index}` : id,
           value.connectionId,
           value.chatId,
@@ -158,6 +163,7 @@ export class TelegramJobRepository {
           value.editMessageId ?? null,
           value.replyAction ?? null,
           value.media ? JSON.stringify(value.media) : null,
+          value.contextId ?? null,
         );
       }
       this.database.db.exec('RELEASE telegram_delivery');
@@ -173,6 +179,7 @@ export class TelegramJobRepository {
     media: TelegramMediaReference[] = [],
   ) {
     this.database.transaction(() => {
+      const context = this.contexts.remember(job);
       for (const [index, text] of parts.entries())
         this.queue(
           {
@@ -183,6 +190,18 @@ export class TelegramJobRepository {
             workspaceId: job.workspaceId,
             botId: job.botId,
             workspaceEvent: !!job.notificationId,
+            contextId: context.id,
+            markup:
+              index === parts.length - 1
+                ? {
+                    inline_keyboard: [
+                      [
+                        { text: 'Continue here', callback_data: `x:${context.id}:resume` },
+                        { text: 'New conversation', callback_data: `x:${context.id}:new` },
+                      ],
+                    ],
+                  }
+                : undefined,
           },
           `${job.id}:${index}`,
         );
@@ -197,6 +216,7 @@ export class TelegramJobRepository {
             workspaceId: job.workspaceId,
             botId: job.botId,
             workspaceEvent: !!job.notificationId,
+            contextId: context.id,
           },
           `${job.id}:media:${index}`,
         );
@@ -250,6 +270,7 @@ export class TelegramJobRepository {
       editMessageId: row.edit_message_id === null ? undefined : Number(row.edit_message_id),
       priority: Number(row.priority),
       media: row.media_json ? JSON.parse(String(row.media_json)) : undefined,
+      contextId: (row.context_id as string | null) ?? undefined,
     };
   }
   sending(id: string) {
@@ -259,11 +280,19 @@ export class TelegramJobRepository {
     );
   }
   delivered(id: string, telegramId: number) {
-    this.database.run(
-      "UPDATE telegram_outbox SET state='sent',telegram_message_id=? WHERE id=?",
-      telegramId,
-      id,
-    );
+    this.database.db.exec('SAVEPOINT telegram_delivered');
+    try {
+      this.database.run(
+        "UPDATE telegram_outbox SET state='sent',telegram_message_id=? WHERE id=?",
+        telegramId,
+        id,
+      );
+      this.contexts.delivered(id, telegramId);
+      this.database.db.exec('RELEASE telegram_delivered');
+    } catch (error) {
+      this.database.db.exec('ROLLBACK TO telegram_delivered; RELEASE telegram_delivered');
+      throw error;
+    }
   }
   deliveryState(
     id: string,

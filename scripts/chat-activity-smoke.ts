@@ -191,25 +191,26 @@ async function main() {
         tokensBefore: 24000,
         tokensAfter: 5000,
         summary: JSON.stringify({
-          version: 2,
-          entries: [
+          version: 3,
+          sourceOrigins: { s0: 'user_message', s1: 'assistant_report' },
+          text: JSON.stringify([
             {
               section: 'objective',
               note: 'Keep the project preview ready for review.',
-              evidence: [
-                {
-                  origin: 'user_message',
-                  quote:
-                    'Build a project preview and ask Nova to review it before showing it to the team.',
-                },
-              ],
+              sources: [{ sourceId: 's0', quote: 'Build the preview and have Nova review it.' }],
+              priority: 'Review before sharing.',
             },
             {
               section: 'next',
               note: 'Review **Nova’s feedback** in `preview.md` before sharing.',
-              evidence: [{ origin: 'assistant_report', quote: 'Nova reviewed the layout.' }],
+              sources: [{ sourceId: 's1', quote: 'Nova reviewed the layout.' }],
             },
-          ],
+            {
+              section: 'active',
+              note: 'Keep the follow-up review on the handover.',
+              sources: [{ sourceId: 'missing', quote: 'This source ID is unavailable.' }],
+            },
+          ]),
         }),
       },
       {
@@ -459,6 +460,16 @@ async function main() {
       })()`,
     );
     await capture('chat-compaction-handover');
+    assert(
+      await evaluate(
+        'document.querySelector(".response-compaction-handover").textContent.includes("Keep the follow-up review on the handover.")',
+      ),
+    );
+    await evaluate('document.querySelector(".response-compaction-raw summary").click()');
+    await wait(
+      'document.querySelector(".response-compaction-raw[open]").textContent.includes("Review before sharing.")',
+    );
+    await evaluate('document.querySelector(".response-compaction-raw summary").click()');
     await evaluate('document.querySelector(".response-compaction-sources summary").click()');
     await wait('Boolean(document.querySelector(".response-compaction-sources[open]"))');
     await capture('chat-compaction-sources');

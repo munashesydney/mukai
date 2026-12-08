@@ -26,6 +26,7 @@ import { registerCustomRouteDefinition } from './register-custom-route/definitio
 import { executeRegisterCustomRoute } from './register-custom-route/execute';
 import type { RegistrationContext } from './custom-registration/shared';
 import { memoryDefinition } from './memory/definition';
+import { pinnedNotesDefinition } from './pinned-notes/definition';
 import { communicateDefinition } from './communicate/definition';
 import { conversationsDefinition } from './conversations/definition';
 import { botManagementDefinition } from './bots/definition';
@@ -284,6 +285,7 @@ export function toolCatalog() {
       registerCustomRouteDefinition,
       registerCustomJobDefinition,
       memoryDefinition,
+      pinnedNotesDefinition,
       communicateDefinition,
       conversationsDefinition,
       skillsDefinition,

@@ -7,6 +7,7 @@ export const workspaceToolIds = [
   'media',
   'web_search',
   'memory',
+  'pinned_notes',
   'communicate',
   'conversations',
   'manage_pursuit',

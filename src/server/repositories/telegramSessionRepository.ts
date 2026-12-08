@@ -110,6 +110,34 @@ export class TelegramSessionRepository {
   forgetWorkspace(id: string) {
     this.database.run('DELETE FROM telegram_sessions WHERE workspace_id=?', id);
   }
+  resume(target: Omit<TelegramSession, 'id'>) {
+    // May run while consuming an incoming message, inside its transaction.
+    this.database.db.exec('SAVEPOINT telegram_resume');
+    try {
+      this.database.run(
+        'UPDATE telegram_sessions SET selected=0 WHERE connection_id=? AND chat_id=?',
+        target.connectionId,
+        target.chatId,
+      );
+      this.database.run(
+        `INSERT INTO telegram_sessions(id,connection_id,chat_id,workspace_id,bot_id,conversation_id,notification_id,selected)
+         VALUES(?,?,?,?,?,?,?,1) ON CONFLICT(connection_id,chat_id,workspace_id) DO UPDATE SET
+         bot_id=excluded.bot_id,conversation_id=excluded.conversation_id,notification_id=excluded.notification_id,selected=1`,
+        randomUUID(),
+        target.connectionId,
+        target.chatId,
+        target.workspaceId,
+        target.botId,
+        target.conversationId,
+        target.notificationId ?? null,
+      );
+      this.database.db.exec('RELEASE telegram_resume');
+      return this.current(target.connectionId, target.chatId)!;
+    } catch (error) {
+      this.database.db.exec('ROLLBACK TO telegram_resume; RELEASE telegram_resume');
+      throw error;
+    }
+  }
   selectNotification(
     connectionId: string,
     chatId: number,
@@ -118,25 +146,13 @@ export class TelegramSessionRepository {
     notificationId: string,
     conversationId: string,
   ) {
-    this.database.transaction(() => {
-      this.database.run(
-        'UPDATE telegram_sessions SET selected=0 WHERE connection_id=? AND chat_id=?',
-        connectionId,
-        chatId,
-      );
-      this.database.run(
-        `INSERT INTO telegram_sessions(id,connection_id,chat_id,workspace_id,bot_id,conversation_id,notification_id,selected)
-        VALUES(?,?,?,?,?,?,?,1) ON CONFLICT(connection_id,chat_id,workspace_id) DO UPDATE SET
-        bot_id=excluded.bot_id,conversation_id=excluded.conversation_id,notification_id=excluded.notification_id,selected=1`,
-        randomUUID(),
-        connectionId,
-        chatId,
-        workspaceId,
-        botId,
-        conversationId,
-        notificationId,
-      );
+    return this.resume({
+      connectionId,
+      chatId,
+      workspaceId,
+      botId,
+      conversationId,
+      notificationId,
     });
-    return this.current(connectionId, chatId)!;
   }
 }

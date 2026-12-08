@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -9,6 +9,8 @@ import { executeMedia, mediaTools } from './execute';
 import { mediaDefinition } from './definition';
 import { computerTools } from '../../computer/tools';
 import { GuestDispatcher } from '../../computer/guestDispatcher';
+import { UPLOAD_LIMIT } from '../../../shared/ai';
+import { encodeFrame, FRAME_LIMIT, type Computer } from '../../computer/protocol';
 
 let dir: string;
 beforeEach(async () => {
@@ -127,10 +129,12 @@ it('returns factual capability failures before reading bytes, and bounded missin
   expect(
     await executeMedia({ action: 'read_audio', path: 'corrupt.wav' }, context(), 'corrupt'),
   ).toMatchObject({ ok: false, error: expect.stringContaining('invalid') });
-  await writeFile(join(dir, 'large.wav'), Buffer.alloc(10 * 1024 * 1024 + 1));
+  const large = await open(join(dir, 'large.wav'), 'w');
+  await large.truncate(UPLOAD_LIMIT + 1);
+  await large.close();
   expect(
     await executeMedia({ action: 'listen_audio', path: 'large.wav' }, context(), 'large'),
-  ).toMatchObject({ ok: false, error: expect.stringContaining('10 MiB') });
+  ).toMatchObject({ ok: false, error: expect.stringContaining('100 MiB') });
   expect(
     mediaDefinition.inputSchema.safeParse({ action: 'read_audio', path: 'a', attachmentId: 'b' })
       .success,
@@ -139,6 +143,81 @@ it('returns factual capability failures before reading bytes, and bounded missin
     mediaDefinition.inputSchema.safeParse({ action: 'listen_audio', path: 'a', detail: 'high' })
       .success,
   ).toBe(false);
+});
+it('accepts 100 MiB media by path and saved ID, with the same cap for metadata and inspection', async () => {
+  const bytes = Buffer.alloc(UPLOAD_LIMIT + 1);
+  wavFixture().copy(bytes);
+  const valid = bytes.subarray(0, UPLOAD_LIMIT);
+  valid.writeUInt32LE(valid.length - 8, 4);
+  valid.writeUInt32LE(valid.length - 44, 40);
+  await writeFile(join(dir, 'boundary.wav'), valid);
+  expect(
+    await executeMedia({ action: 'read_audio', path: 'boundary.wav' }, context(), 'boundary'),
+  ).toMatchObject({ ok: true, result: { bytes: UPLOAD_LIMIT, kind: 'audio' } });
+  const ctx = { ...context(), readMedia: async () => ({ bytes: valid, name: 'saved.wav' }) };
+  expect(
+    await executeMedia({ action: 'read_audio', artifactId: 'saved' }, ctx, 'saved'),
+  ).toMatchObject({ ok: true, result: { bytes: UPLOAD_LIMIT } });
+  for (const action of ['read_audio', 'listen_audio'] as const) {
+    expect(
+      await executeMedia(
+        { action, attachmentId: 'oversized' },
+        {
+          ...context(),
+          readMedia: async () => ({ bytes, name: 'large.wav' }),
+        },
+        action,
+      ),
+    ).toMatchObject({ ok: false, error: expect.stringContaining('100 MiB') });
+  }
+});
+
+it('inspects large VM media through bounded chunks, including absolute paths outside the workspace', async () => {
+  const workspace = join(dir, 'workspace');
+  await mkdir(workspace);
+  const bytes = Buffer.alloc(29 * 1024 * 1024);
+  wavFixture().copy(bytes);
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.writeUInt32LE(bytes.length - 44, 40);
+  const path = join(dir, 'outside.wav');
+  await writeFile(path, bytes);
+  const guest = new GuestDispatcher(workspace, join(dir, 'private'));
+  const request = vi.fn<Computer['request']>(async (...args) => {
+    expect(encodeFrame({ input: args[1] }).length).toBeLessThan(FRAME_LIMIT);
+    const result = await guest.request(...args);
+    expect(encodeFrame({ result }).length).toBeLessThan(FRAME_LIMIT);
+    return result;
+  });
+  const tools = computerTools({
+    ...context(),
+    computer: { request },
+    fileBudget: { remaining: 1 },
+    recordChange: vi.fn(),
+    recordFile: vi.fn(),
+    saveScreenshot: vi.fn(),
+  });
+  try {
+    const output = await tools.media.execute!({ action: 'listen_audio', path }, options);
+    expect(output).toMatchObject({
+      ok: true,
+      result: { bytes: bytes.length, inspected: true, path },
+    });
+    expect(request).toHaveBeenCalledTimes(8);
+    expect(request.mock.calls[0].slice(0, 2)).toMatchObject([
+      'download',
+      { maxBytes: UPLOAD_LIMIT, allowAbsolute: true },
+    ]);
+    const converted = await tools.media.toModelOutput!({ input: {}, output, toolCallId: 'large' });
+    expect(converted.type).toBe('content');
+    if (converted.type === 'content') {
+      const file = converted.value[1];
+      expect(file.type).toBe('file');
+      if (file.type === 'file' && file.data.type === 'data' && typeof file.data.data === 'string')
+        expect(Buffer.from(file.data.data, 'base64').equals(bytes)).toBe(true);
+    }
+  } finally {
+    await guest.shutdown();
+  }
 });
 it('reads guest paths, copies exact audio/video bytes to the guest, and resolves IDs on the host', async () => {
   const guest = new GuestDispatcher(dir, join(dir, 'private'));

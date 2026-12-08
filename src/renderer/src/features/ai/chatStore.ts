@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { ChatEvent, FollowupAction } from '../../../../shared/ai';
-import { UPLOAD_LIMIT, ATTACHMENT_LIMIT } from '../../../../shared/ai';
+import { UPLOAD_LIMIT, UPLOAD_LIMIT_MB, ATTACHMENT_LIMIT } from '../../../../shared/ai';
 import { appendResponseText, upsertResponsePart } from '../../../../shared/responseParts';
 import { chatService } from '../../services/chatService';
 import { attachmentService } from '../../services/attachmentService';
@@ -236,7 +236,7 @@ export const chatStore = {
       return;
     }
     if (files.some((file) => file.size > UPLOAD_LIMIT || file.size === 0)) {
-      update(id, { error: 'Each file must be between 1 byte and 10 MB.' });
+      update(id, { error: `Each file must be between 1 byte and ${UPLOAD_LIMIT_MB} MB.` });
       return;
     }
     update(id, { uploading: true, error: '' });

@@ -707,12 +707,69 @@ describe('Bot architecture', () => {
           from: { conversationId: editing.id, requestId: editingRequestId, botId: editor.id },
         }),
       );
-      await first;
+      const editorEvents = await first;
       if (pursuing)
         await waitFor(() =>
           expect(api.pursuits.detail(pursuing!.pursuitId).runs[0].status).toBe('complete'),
         );
       else await second;
+      const editorHistory = (
+        await request<ChatMessage[]>(`/conversations/${editing.id}/messages`)
+      ).data.at(-1)!;
+      const joins = editorHistory.activity!.filter((item) => item.action === 'coworker_started');
+      expect(joins).toHaveLength(1);
+      expect(joins[0]).toMatchObject({
+        status: 'complete',
+        path: integrator.name,
+        coworker: {
+          botId: integrator.id,
+          kind: scenario === 'a pursuit' ? 'pursuit' : 'chat',
+        },
+      });
+      const incoming = editorHistory.activity!.filter((item) => item.action === 'receive_steer');
+      expect(incoming).toHaveLength(1);
+      expect(incoming[0]).toMatchObject({
+        status: 'complete',
+        path: integrator.name,
+        summary: question,
+        coworker: { botId: integrator.id },
+      });
+      expect(editorHistory.activity).toContainEqual(
+        expect.objectContaining({
+          action: 'steer',
+          path: integrator.name,
+          summary: answer,
+          coworker: expect.objectContaining({ botId: integrator.id }),
+        }),
+      );
+      for (const activity of [...joins, ...incoming]) {
+        expect(
+          editorHistory.parts!.filter(
+            (part) => part.type === 'tool' && part.activityId === activity.id,
+          ),
+        ).toHaveLength(1);
+        expect(
+          editorEvents.filter(
+            (event) => event.type === 'activity' && event.activity.id === activity.id,
+          ),
+        ).toHaveLength(1);
+        expect(editorEvents).toContainEqual(
+          expect.objectContaining({
+            type: 'part',
+            part: expect.objectContaining({ type: 'tool', activityId: activity.id }),
+          }),
+        );
+      }
+      const recipientConversationId = incoming[0].coworker!.conversationId;
+      const recipientHistory = (
+        await request<ChatMessage[]>(`/conversations/${recipientConversationId}/messages`)
+      ).data.at(-1)!;
+      expect(recipientHistory.activity!.filter((item) => item.action === 'receive_steer')).toEqual([
+        expect.objectContaining({
+          summary: answer,
+          coworker: expect.objectContaining({ conversationId: editing.id }),
+        }),
+      ]);
       coworkerModel = undefined;
       await chat(editor);
       expect(roster(calls.at(-1)!)).toBeUndefined();
@@ -850,6 +907,31 @@ describe('Bot architecture', () => {
     system = calls.at(-1)!.messages.find((message) => message.role === 'system')!.content;
     expect(system).toContain('[{"name":"Nova","title":"Editor"}]');
     expect(system).not.toContain('"name":"Ada"');
+  });
+
+  it('injects each bot pinned notes into its own system prompt only', async () => {
+    const main = await bot();
+    await provider();
+    const child = await api.botManagement.create(main, { ...input('Ada'), role: 'Researcher' });
+    await request('/memory/pinned', 'POST', {
+      botId: main.id,
+      content: 'User prefers espresso.',
+      kind: 'preference',
+    });
+    await request('/memory/pinned', 'POST', {
+      botId: child.id,
+      content: 'Ada lesson: check the exports.',
+      kind: 'lesson',
+    });
+    await chat(main);
+    let system = calls.at(-1)!.messages.find((message) => message.role === 'system')!.content;
+    expect(system).toContain('Pinned notes are your own standing knowledge');
+    expect(system).toContain('- [preference] User prefers espresso.');
+    expect(system).not.toContain('Ada lesson');
+    await chat(child);
+    system = calls.at(-1)!.messages.find((message) => message.role === 'system')!.content;
+    expect(system).toContain('- [lesson] Ada lesson: check the exports.');
+    expect(system).not.toContain('User prefers espresso');
   });
 
   it('creates reporting branches through the tool and reparents existing bots without losing their configuration or history', async () => {

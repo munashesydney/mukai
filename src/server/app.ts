@@ -64,6 +64,9 @@ import { OwnerAuth } from './web/ownerAuth';
 import { localBrowserRequest } from './web/origin';
 import { CapabilityService } from './capabilities/service';
 import { MemoryService } from './services/memoryService';
+import { createMcpHandler } from './mcp/server';
+import { PinnedNoteRepository } from './repositories/pinnedNoteRepository';
+import { PinnedNoteService } from './services/pinnedNoteService';
 import type { Extractor } from '../../mukai_memory/src';
 import { TelegramConnectionRepository } from './repositories/telegramConnectionRepository';
 import { TelegramSessionRepository } from './repositories/telegramSessionRepository';
@@ -182,6 +185,10 @@ export function createApiServer(options: ApiOptions = {}) {
       options.memoryReviewIdleMs,
     );
     tools.attachMemory(memory);
+    // Pinned notes are per-bot standing prompt content, independent of the
+    // memory engine: synchronous writes, no extraction, no recall pipeline.
+    const pinnedNotes = new PinnedNoteService(new PinnedNoteRepository(store), botRepository);
+    tools.attachPinnedNotes(pinnedNotes);
     const attachments = new AttachmentService(
       attachmentRepository,
       botRepository,
@@ -223,6 +230,7 @@ export function createApiServer(options: ApiOptions = {}) {
     );
     chats.initialize();
     chats.attachFollowups((id) => bots.require(id));
+    chats.attachPinnedNotes(pinnedNotes);
     capabilities.setWake(async (botId, workspaceId, message, requestId) => {
       const bot = bots.require(botId);
       if (bot.workspaceId !== workspaceId)
@@ -348,8 +356,21 @@ export function createApiServer(options: ApiOptions = {}) {
       computers,
       browsers,
     );
+    const mcp = createMcpHandler({
+      token,
+      version: options.version ?? '0.1.0',
+      workspaces,
+      bots,
+      conversations,
+      chats,
+      artifacts,
+      tools,
+      approvals,
+      publicBaseUrl: () => capabilities.routeSettings().publicBaseUrl,
+    });
     const route = createRoutes({
       updates: options.updates,
+      mcp,
       telegram,
       settings,
       browserMode: Boolean(options.webDir),
@@ -377,6 +398,7 @@ export function createApiServer(options: ApiOptions = {}) {
       capabilities,
       memory,
       skills,
+      pinnedNotes,
     });
     if (browserSession) diagnostics.registerSecret(browserSession.connectToken);
     if (ownerAuth) diagnostics.registerSecret(ownerAuth.setupCode);
@@ -483,6 +505,7 @@ export function createApiServer(options: ApiOptions = {}) {
       capabilities,
       memory,
       skills,
+      pinnedNotes,
       telegram,
     };
   } catch (error) {

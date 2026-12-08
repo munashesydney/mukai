@@ -210,6 +210,7 @@ it('queues selected models in real streamed chats, admits unrestricted models an
       [local.id, 'deepseek'],
       [local.id, 'small'],
       [cloud.id, 'qwen'],
+      [local.id, 'qwen'],
     ]) {
       bots.push(
         await post<Bot>('/bots', {
@@ -234,6 +235,8 @@ it('queues selected models in real streamed chats, admits unrestricted models an
       );
     start(0);
     await vi.waitFor(() => expect(responses.map((item) => item.model)).toEqual(['qwen']));
+    start(4);
+    await vi.waitFor(() => expect(responses.map((item) => item.model)).toEqual(['qwen', 'qwen']));
     start(1);
     await vi.waitFor(async () =>
       expect((await request<AIActivity>('/ai-activity')).data.queued).toMatchObject([
@@ -241,27 +244,45 @@ it('queues selected models in real streamed chats, admits unrestricted models an
       ]),
     );
     start(2);
-    await vi.waitFor(() => expect(responses.map((item) => item.model)).toEqual(['qwen', 'small']));
+    await vi.waitFor(() =>
+      expect(responses.map((item) => item.model)).toEqual(['qwen', 'qwen', 'small']),
+    );
     start(3);
     await vi.waitFor(() =>
-      expect(responses.map((item) => item.model)).toEqual(['qwen', 'small', 'qwen']),
+      expect(responses.map((item) => item.model)).toEqual(['qwen', 'qwen', 'small', 'qwen']),
     );
     expect((await request<AIActivity>('/ai-activity')).data).toMatchObject({
       limit: 4,
       queued: [{ modelId: 'deepseek', queueReason: 'selected-model' }],
     });
-    expect((await request<AIActivity>('/ai-activity')).data.running).toHaveLength(3);
-    await request('/limits', { modelSerialization: { ...modelSerialization, enabled: false } });
-    await vi.waitFor(() =>
-      expect(responses.map((item) => item.model)).toEqual(['qwen', 'small', 'qwen', 'deepseek']),
-    );
-    expect((await request<AIActivity>('/ai-activity')).data.queued).toEqual([]);
-    for (const { model, response } of responses) {
+    expect((await request<AIActivity>('/ai-activity')).data.running).toHaveLength(4);
+    const finish = ({ model, response }: (typeof responses)[number]) => {
+      if (response.writableEnded) return;
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       response.end(
         `data: ${JSON.stringify({ id: 'done', model, choices: [{ index: 0, delta: { content: 'Finished.' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
       );
-    }
+    };
+    finish(responses[0]);
+    await vi.waitFor(async () =>
+      expect((await request<AIActivity>('/ai-activity')).data.running).toHaveLength(3),
+    );
+    // One Qwen is still generating, so DeepSeek must keep waiting despite a free slot.
+    expect((await request<AIActivity>('/ai-activity')).data.queued).toMatchObject([
+      { modelId: 'deepseek', queueReason: 'selected-model' },
+    ]);
+    await request('/limits', { modelSerialization: { ...modelSerialization, enabled: false } });
+    await vi.waitFor(() =>
+      expect(responses.map((item) => item.model)).toEqual([
+        'qwen',
+        'qwen',
+        'small',
+        'qwen',
+        'deepseek',
+      ]),
+    );
+    expect((await request<AIActivity>('/ai-activity')).data.queued).toEqual([]);
+    responses.forEach(finish);
     await Promise.all(work);
     expect((await request<AIActivity>('/ai-activity')).data).toMatchObject({
       running: [],

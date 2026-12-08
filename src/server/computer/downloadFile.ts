@@ -13,17 +13,26 @@ const chunkSchema = z.object({
   nextOffset: z.number().int().nonnegative().nullable(),
 });
 
-/** Keep each base64 reply below the VM frame limit while fetching a larger UI file. */
+/** Keep each base64 reply below the VM frame limit for UI downloads and model media reads. */
 export async function downloadGuestFile(
   computer: Computer,
   path: string,
   owner: RuntimeOwner,
   signal: AbortSignal,
   maxBytes: number,
+  allowAbsolute = false,
 ) {
-  const request = async (input: unknown) => {
+  const request = async (input: Record<string, unknown>) => {
     try {
-      return await computer.request('download', input, owner, signal);
+      return await computer.request(
+        'download',
+        {
+          ...input,
+          ...(allowAbsolute ? { allowAbsolute: true } : {}),
+        },
+        owner,
+        signal,
+      );
     } catch (error) {
       if (error instanceof Error && !(error instanceof ApiError)) {
         let oldGuestLimit = false;

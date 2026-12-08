@@ -15,21 +15,10 @@ export function estimateTokens(value: unknown): number {
   if (value && typeof value === 'object') {
     const item = value as Record<string, unknown>;
     if (item.type === 'file' && /^(audio|video)\//.test(String(item.mediaType))) {
-      const data =
-        item.data && typeof item.data === 'object' && 'data' in item.data
-          ? item.data.data
-          : item.data;
-      const size =
-        typeof data === 'string'
-          ? data.length * 0.75
-          : data instanceof Uint8Array
-            ? data.byteLength
-            : 0;
-      // Encoded media is not text. Usage feedback calibrates these conservative estimates.
-      return Math.max(
-        8192,
-        Math.ceil(size / (String(item.mediaType).startsWith('audio/') ? 128 : 64)),
-      );
+      // Compressed bytes/base64 length do not measure visual/audio token cost.
+      // Sampling, resolution and duration depend on the provider/model processor.
+      // Use an explicitly estimated modality allowance, calibrated by actual usage.
+      return String(item.mediaType).startsWith('audio/') ? 8192 : 16384;
     }
     if (
       item.type === 'image' ||

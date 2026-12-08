@@ -391,9 +391,12 @@ beforeEach(async () => {
                       ? JSON.stringify([
                           {
                             section: 'context',
-                            note: 'Invented summary',
+                            note: 'Saved work with a paraphrased citation.',
                             sources: [{ sourceId: 'not-a-source', quote: 'Unobserved result' }],
+                            extra: 'Preserve this metadata too.',
                           },
+                          { section: 'active', note: 'Finish the parser check.' },
+                          { section: 'next', note: 'Check the follow-up pursuit.' },
                         ])
                       : JSON.stringify(body.messages).includes('Summarize working memory')
                         ? (() => {
@@ -2497,7 +2500,7 @@ describe('Mukai bots and AI API', () => {
   }, 20000);
   it('records reported token usage, applies model limits, and distinguishes estimates', async () => {
     const provider = await configure(false, {
-      contextWindowTokens: 32768,
+      contextWindowTokens: 65536,
       maxOutputTokens: 1024,
     });
     mode = 'usage';
@@ -2508,7 +2511,7 @@ describe('Mukai bots and AI API', () => {
       outputTokens: 100,
       usedTokens: 2100,
       runTokens: 2100,
-      contextWindow: 32768,
+      contextWindow: 65536,
       estimated: false,
     });
     expect(sent.events.some((event) => event.type === 'context' && !event.usage.estimated)).toBe(
@@ -2519,7 +2522,7 @@ describe('Mukai bots and AI API', () => {
     await chat('Next question');
     expect(
       (await request<ChatMessage[]>('/bots/scout/messages')).data.at(-1)?.contextUsage,
-    ).toMatchObject({ estimated: true, inputTokens: null, contextWindow: 32768 });
+    ).toMatchObject({ estimated: true, inputTokens: null, contextWindow: 65536 });
     const switched = await request('/providers/' + provider.id, 'PUT', {
       ...provider,
       defaultModel: 'different-model',
@@ -3021,8 +3024,8 @@ describe('Mukai bots and AI API', () => {
     const boundary = reply.parts!.find((part) => part.type === 'compaction');
     const saved = boundary?.type === 'compaction' ? boundary.summary! : '';
     expect(JSON.parse(saved)).toMatchObject({
-      version: 2,
-      entries: [{ section: 'context', evidence: [{ origin: 'user_message' }] }],
+      version: 3,
+      text: expect.stringContaining('Earlier conversation notes'),
     });
     await api.shutdown();
     await close(api.server);
@@ -3031,7 +3034,7 @@ describe('Mukai bots and AI API', () => {
     await chat('Continue from the handover.');
     const resumed = JSON.stringify(calls.filter((call) => call.stream).at(-1)!.messages);
     expect(resumed).toContain('Earlier conversation notes');
-    expect(resumed).toContain('evidence');
+    expect(resumed).toContain('sourceId');
     expect(resumed).not.toContain('Verified earlier findings. '.repeat(100));
   });
 
@@ -3292,7 +3295,9 @@ describe('Mukai bots and AI API', () => {
       await configure(false, {
         id: 'deepseek-flash',
         name: 'DeepSeek Flash',
-        contextWindowTokens: 32000,
+        // Small but not razor-thin: system prompt plus the built-in tool
+        // schemas must still leave mandatory-request headroom and a notebook.
+        contextWindowTokens: 34000,
         maxOutputTokens: 8192,
       });
       await chat('Earlier finding');
@@ -3334,7 +3339,7 @@ describe('Mukai bots and AI API', () => {
       ).toMatchObject({ part: { summary: savedBrief } });
     },
   );
-  it.each(['compaction-fail', 'compaction-invalid', 'compaction-filter'] as const)(
+  it.each(['compaction-fail', 'compaction-filter'] as const)(
     'continues with saved-source excerpts after %s and reuses the notebook after restart',
     async (failure) => {
       await configure(false, { contextWindowTokens: 32768, maxOutputTokens: 1024 });
@@ -3378,6 +3383,36 @@ describe('Mukai bots and AI API', () => {
       );
     },
   );
+  it('saves the entire response with unmatched citations and reuses it after restart', async () => {
+    await configure(false, { contextWindowTokens: 32768, maxOutputTokens: 4096 });
+    await chat('Earlier findings');
+    const first = (await request<ChatMessage[]>('/bots/scout/messages')).data[0];
+    const original = 'Original findings. '.repeat(4500);
+    api.store.run('UPDATE messages SET content=? WHERE id=?', original, first.id);
+    mode = 'compaction-invalid';
+    await chat('Continue from these findings.');
+    const history = (await request<ChatMessage[]>('/bots/scout/messages')).data;
+    const part = history.at(-1)!.parts!.find((item) => item.type === 'compaction');
+    expect(part).toMatchObject({ state: 'complete' });
+    const saved = JSON.parse(part?.type === 'compaction' ? part.summary! : '');
+    expect(saved.version).toBe(3);
+    expect(JSON.parse(saved.text)).toHaveLength(3);
+    expect(saved.text).toContain('Finish the parser check.');
+    expect(saved.text).toContain('Check the follow-up pursuit.');
+    expect(saved.text).toContain('Preserve this metadata too.');
+    const summaries = calls.filter((call) => !call.stream);
+    expect(summaries.length).toBeGreaterThan(0);
+    expect(new Set(summaries.map((call) => call.max_tokens)).size).toBe(1);
+    expect(history[0].content).toBe(original);
+    await api.shutdown();
+    await close(api.server);
+    api = await startApiServer(0, { dataDir: dir, memoryExtractor: async () => ({ facts: [] }) });
+    mode = 'normal';
+    await chat('Follow up.');
+    const resumed = JSON.stringify(calls.filter((call) => call.stream).at(-1)!.messages);
+    expect(resumed).toContain('Finish the parser check.');
+    expect(resumed).toContain('Check the follow-up pursuit.');
+  });
   it('honors Stop during compaction and leaves the original history intact', async () => {
     await configure(false, { contextWindowTokens: 32768, maxOutputTokens: 1024 });
     await chat('Earlier finding');
@@ -3448,7 +3483,7 @@ describe('Mukai bots and AI API', () => {
       expect(api.store.all('SELECT * FROM chat_jobs')).toEqual([]);
     },
   );
-  it('recovers invalid compaction while resuming a checkpoint without repeating its completed file write', async () => {
+  it('retains compaction output with an unmatched citation while resuming without repeating its completed file write', async () => {
     await configure();
     project = mkdtempSync(join(tmpdir(), 'mukai-project-'));
     const workspace = (
@@ -3492,12 +3527,15 @@ describe('Mukai bots and AI API', () => {
     expect(history[1].parts?.find((part) => part.type === 'compaction')).toMatchObject({
       state: 'complete',
     });
-    expect(calls.filter((call) => !call.stream)).toHaveLength(3);
+    expect(calls.filter((call) => !call.stream)).toHaveLength(1);
     expect(readFileSync(join(project, 'checkpoint.txt'), 'utf8')).toBe(
       'User edited after completed operation.',
     );
     expect(JSON.stringify(calls.at(-1)?.messages)).toContain('checkpoint.txt');
-    expect(JSON.stringify(calls.at(-1)?.messages)).not.toContain('Invented summary');
+    expect(JSON.stringify(calls.at(-1)?.messages)).toContain(
+      'Saved work with a paraphrased citation.',
+    );
+    expect(JSON.stringify(calls.at(-1)?.messages)).toContain('Check the follow-up pursuit.');
     expect(JSON.stringify(calls.at(-1)?.messages)).toContain('Runtime notice: Resume');
     expect(api.store.all('SELECT * FROM chat_jobs')).toEqual([]);
   });
@@ -3559,7 +3597,7 @@ describe('Mukai bots and AI API', () => {
   it('rejects an oversized pinned request clearly instead of silently truncating it', async () => {
     await configure(false, {
       // Leave room for built-in control schemas while the long request still exceeds capacity.
-      contextWindowTokens: 32000,
+      contextWindowTokens: 34000,
       maxOutputTokens: 1024,
     });
     await chat('Short request fits');
@@ -4843,7 +4881,7 @@ describe('Mukai bots and AI API', () => {
     expect((await upload('invalid.txt', Buffer.from([0xff, 0xfe, 0x00]))).response.status).toBe(
       400,
     );
-    expect((await upload('large.txt', Buffer.alloc(10 * 1024 * 1024 + 1))).response.status).toBe(
+    expect((await upload('large.txt', Buffer.alloc(100 * 1024 * 1024 + 1))).response.status).toBe(
       413,
     );
     for (let i = 0; i < 3; i++)

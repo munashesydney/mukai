@@ -61,13 +61,14 @@ async function main() {
         import React, {useEffect,useState} from 'react';
         import {createRoot} from 'react-dom/client';
         import {ResponseActivity} from './src/renderer/src/features/ai/ResponseActivity';
+        import {ConversationNavigation} from './src/renderer/src/features/ai/ConversationNavigation';
         import './src/renderer/src/styles/tokens.css';
         import './src/renderer/src/styles/global.css';
         import './src/renderer/src/styles/ai.css';
         function Preview(){
           const [message,setMessage]=useState(${JSON.stringify(initial)});
           useEffect(()=>{window.responsePreview={set:setMessage};},[]);
-          return <main className="ai-message-body"><ResponseActivity message={message}/></main>;
+          return <main className="ai-message-body"><ConversationNavigation.Provider value={id=>{window.openedConversation=id;}}><ResponseActivity message={message}/></ConversationNavigation.Provider></main>;
         }
         createRoot(document.getElementById('root')).render(<Preview/>);
       `,
@@ -404,9 +405,93 @@ async function main() {
       beforeHistory,
       'Saved terminal history must not create a request burst.',
     );
+    const coworker = {
+      botId: 'ada',
+      botName: 'Ada',
+      conversationId: 'ada-chat',
+      requestId: 'ada-request',
+      kind: 'chat' as const,
+    };
+    const coordination: ChatActivity[] = [
+      {
+        id: 'joined',
+        tool: 'manage_bot',
+        action: 'coworker_started',
+        path: 'Ada',
+        status: 'complete',
+        summary: 'Ada started working in another chat in this workspace.',
+        coworker,
+      },
+      {
+        id: 'outgoing',
+        tool: 'manage_bot',
+        action: 'steer',
+        path: 'Ada',
+        status: 'complete',
+        summary: 'Are you changing `auth.ts`?',
+        coworker,
+      },
+      {
+        id: 'incoming',
+        tool: 'manage_bot',
+        action: 'receive_steer',
+        path: 'Ada',
+        status: 'complete',
+        summary:
+          'Yes. Keep **JWT verification** compatible.\n\nI will preserve the existing exports.',
+        coworker,
+      },
+    ];
+    await set({
+      ...initial,
+      id: 'coordination',
+      status: 'complete',
+      activity: coordination,
+      parts: [
+        ...coordination.map(toolPart),
+        { id: 'done', type: 'text', text: 'Coordinated the work.', final: true },
+      ],
+    });
+    await page.getByText('Coordinated the work.', { exact: true }).waitFor();
+    await page.locator('.response-work > summary').click();
+    await page.locator('.response-tool-group > summary').click();
+    const notices = page.locator('.response-tool');
+    assert.equal(await notices.count(), 3);
+    for (const [index, label] of ['Coworker started:', 'Steered', 'Steer from'].entries()) {
+      const notice = notices.nth(index);
+      assert.match(await notice.locator('summary').innerText(), new RegExp(label));
+      await notice.locator('summary').focus();
+      await notice.locator('summary').press('Enter');
+      await notice.locator('.response-tool-detail').waitFor({ state: 'visible' });
+    }
+    assert.equal(await notices.nth(2).locator('strong').innerText(), 'JWT verification');
+    await notices.nth(2).getByRole('button', { name: 'Open bot conversation with Ada' }).click();
+    assert.equal(await page.evaluate('window.openedConversation'), 'ada-chat');
+    assert.equal(await page.locator('.spawned-bot-name, .typing-dots').count(), 0);
+    await notices.nth(0).locator('summary').press('Enter');
+    await notices.nth(1).locator('summary').press('Enter');
+    await page.locator('.response-tool-group-content').evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await page.screenshot({ path: join(output, 'coworker-notices-dark.png') });
+    for (const width of [320, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    }
+    await page.setViewportSize({ width: 320, height: 844 });
+    assert(
+      await notices
+        .nth(2)
+        .locator('.response-tool-label')
+        .evaluate((element) => element.scrollWidth <= element.clientWidth),
+    );
+    await page.evaluate(() => {
+      document.documentElement.dataset.mode = 'light';
+    });
+    await page.screenshot({ path: join(output, 'coworker-notices-mobile-light.png') });
     assert.deepEqual(errors, []);
     console.log(
-      'PASS response activity UI: stable Working timer, pending Thinking transition, separate image/audio/video groups, grouped loops, whitespace separators, shimmer, keyboard disclosure, bounded scroll, compact rows, terminal click-to-expand, quiet 200-session history, reduced motion, narrow layout, and final collapse.',
+      'PASS response activity UI: stable Working timer, pending Thinking transition, separate image/audio/video groups, grouped loops, whitespace separators, shimmer, keyboard disclosure, bounded scroll, compact rows, terminal click-to-expand, quiet 200-session history, reduced motion, narrow layout, final collapse, and linked coworker notices with incoming/outgoing steers.',
     );
   } finally {
     await browser?.close();

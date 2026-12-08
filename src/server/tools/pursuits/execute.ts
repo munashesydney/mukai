@@ -35,6 +35,7 @@ export function executePursuit(
     if (value.action === 'create' && context.scheduledRun)
       throw new Error('Scheduled runs cannot create additional pursuits.');
     let result: unknown;
+    let summary = `Pursuit ${input.action} completed.`;
     switch (value.action) {
       case 'list':
         result = pursuits.forBot(bot);
@@ -42,9 +43,13 @@ export function executePursuit(
       case 'create':
         result = pursuits.create(bot, value);
         break;
-      case 'update':
+      case 'update': {
         result = pursuits.updateOwned(bot, value.pursuitId, value);
+        const nextRunAt = (result as { nextRunAt: string | null }).nextRunAt;
+        if (value.firstRunAt && nextRunAt && Date.parse(nextRunAt) === Date.parse(value.firstRunAt))
+          summary = `Pursuit update completed. Next wake moved to ${nextRunAt}.`;
         break;
+      }
       case 'delete':
         result = pursuits.removeOwned(bot, value.pursuitId);
         break;
@@ -108,7 +113,7 @@ export function executePursuit(
           ? result.name
           : activity.path,
       status: 'complete',
-      summary: `Pursuit ${input.action} completed.`,
+      summary,
     });
     return { ok: true, result };
   } catch (error) {

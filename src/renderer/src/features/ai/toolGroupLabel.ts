@@ -28,6 +28,11 @@ function liveLabel(activity: ChatActivity): string {
   if (activity.action === 'wait_for_bots') return 'Waiting for bots';
   if (activity.action === 'receive_message')
     return `Reading reply from ${activity.path || 'a bot'}`;
+  if (activity.action === 'coworker_started')
+    return `Coworker started: ${activity.path || 'a bot'}`;
+  if (activity.action === 'receive_steer') return `Received steer from ${activity.path || 'a bot'}`;
+  if (activity.action === 'steer')
+    return `${activity.status === 'running' ? 'Steering' : 'Steered'} ${activity.path || 'a bot'}`;
   if (activity.tool === 'terminal' || activity.tool === 'process')
     return activity.action === 'run'
       ? `Running ${activity.terminal?.command || activity.path || 'a command'}`
@@ -49,6 +54,7 @@ function liveLabel(activity: ChatActivity): string {
   if (activity.tool === 'browser') return 'Using the browser';
   if (activity.tool === 'computer_use') return 'Using the computer';
   if (activity.tool === 'system') return 'Checking saved variables';
+  if (activity.tool === 'pinned_notes') return 'Curating pinned notes';
   if (activity.tool === 'skills') return 'Reading skills';
   if (activity.tool === 'manage_pursuit') return 'Managing pursuits';
   if (activity.tool === 'media' || activity.tool === 'image') return 'Inspecting media';
@@ -60,6 +66,9 @@ function completedLabel(activity: ChatActivity): string {
     return activity.action === 'compact' ? 'Requested context compaction' : 'Checked context usage';
   if (activity.action === 'wait_for_bots') return 'Waited for bots';
   if (activity.action === 'receive_message') return 'Read bot replies';
+  if (activity.action === 'coworker_started') return 'Coworker started';
+  if (activity.action === 'receive_steer') return 'Received bot steers';
+  if (activity.action === 'steer') return 'Sent bot steers';
   if (activity.tool === 'terminal' || activity.tool === 'process') return 'Ran commands';
   const files: Record<string, string> = {
     read_file: 'Read files',
@@ -81,6 +90,7 @@ function completedLabel(activity: ChatActivity): string {
     manage_bot: 'Managed bots',
     manage_pursuit: 'Managed pursuits',
     system: 'Checked saved variables',
+    pinned_notes: 'Curated pinned notes',
     skills: 'Read skills',
     ask: 'Reviewed requests',
   };

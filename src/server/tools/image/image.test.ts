@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { executeImage, imageTools } from './execute';
 import type { ChatActivity } from '../../../shared/ai';
+import { UPLOAD_LIMIT } from '../../../shared/ai';
 
 let dir: string;
 beforeEach(async () => {
@@ -61,7 +62,9 @@ describe('local image tools', () => {
   });
   it('rejects corrupt, oversized, missing, non-file and non-vision view inputs', async () => {
     await writeFile(join(dir, 'fake.png'), 'not an image');
-    await writeFile(join(dir, 'big.png'), Buffer.alloc(10 * 1024 * 1024 + 1));
+    const file = await open(join(dir, 'big.png'), 'w');
+    await file.truncate(UPLOAD_LIMIT + 1);
+    await file.close();
     for (const path of ['fake.png', 'big.png', 'missing.png', dir])
       expect(await executeImage({ action: 'view', path }, context(), path)).toMatchObject({
         ok: false,

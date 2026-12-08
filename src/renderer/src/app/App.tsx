@@ -6,6 +6,7 @@ import { FailedPage } from '../features/failures/FailedPage';
 import { failureLocation } from '../features/failures/failureLocation';
 import { AIQueueSettings } from '../features/ai/aiQueueContext';
 import { SkillsPage } from '../features/workspace/SkillsPage';
+import { PinnedNotesPage } from '../features/workspace/PinnedNotesPage';
 import { Target, Plus } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { TitleBar } from '../components/layout/TitleBar';
@@ -509,6 +510,8 @@ function WorkspaceApp({
                 });
               }}
             />
+          ) : location.section === 'tools' && location.item === 'pinned-notes' ? (
+            <PinnedNotesPage key={ai.workspaceId} workspaceId={ai.workspaceId} />
           ) : location.section === 'tools' && location.item === 'skills' ? (
             <SkillsPage
               key={ai.workspaceId}

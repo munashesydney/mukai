@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, ResponsePart } from '../../../../shared/ai';
 import { ResponseActivity } from './ResponseActivity';
 import type { ChatActivity } from '../../../../shared/ai';
+import { ConversationNavigation } from './ConversationNavigation';
 
 const message: ChatMessage = {
   id: 'response',
@@ -35,6 +36,53 @@ const message: ChatMessage = {
   ],
 };
 describe('Response activity disclosures', () => {
+  it.each([
+    ['coworker_started', 'Coworker started:', 'Coworker started', 'Coworker notice'],
+    ['receive_steer', 'Steer from', 'Received bot steers', 'Received steer'],
+    ['steer', 'Steered', 'Sent bot steers', 'Sent steer'],
+  ])(
+    'shows %s with readable details and a conversation link in saved history',
+    (action, label, group, detail) => {
+      const activity: ChatActivity = {
+        id: 'coworker-notice',
+        tool: 'manage_bot',
+        action,
+        path: 'Ada',
+        status: 'complete',
+        summary: 'Checking **the interface**.\n\nKeep `auth.ts` compatible.',
+        coworker: {
+          botId: 'ada',
+          botName: 'Ada',
+          conversationId: 'other-chat',
+          requestId: 'other-request',
+          kind: 'chat',
+        },
+      };
+      const html = renderToStaticMarkup(
+        createElement(ConversationNavigation.Provider, {
+          value: vi.fn(),
+          children: createElement(ResponseActivity, {
+            message: {
+              ...message,
+              activity: [activity],
+              parts: [{ id: 'notice', type: 'tool', activityId: activity.id }],
+            },
+          }),
+        }),
+      );
+      expect(html).toContain(label);
+      expect(html).toContain(group);
+      expect(html).toContain(`Ada · ${detail}`);
+      expect(html).toContain('Open bot conversation with Ada');
+      expect(html).toContain('Keep');
+      if (action !== 'coworker_started') {
+        expect(html).toContain('response-bot-preview');
+        expect(html).toContain('<code>auth.ts</code>');
+      }
+      expect(html).not.toContain('spawned-bot-name');
+      expect(html).not.toContain('typing-dots');
+    },
+  );
   it('shows active delegated bots below a held response even after dispatch tools complete', () => {
     const activity: ChatActivity[] = [
       {
@@ -465,6 +513,85 @@ describe('Response activity disclosures', () => {
     expect(html).toContain('Tool result');
     expect(html).not.toContain('&quot;version&quot;');
     expect(html).not.toContain('<h5>Blocked</h5>');
+  });
+  it('shows every handover bullet plus the full original response when citations or fields vary', () => {
+    const raw = JSON.stringify([
+      {
+        section: 'requirements',
+        note: '**Keep the frontend local.**',
+        priority: 'Extra metadata survives.',
+        sources: [{ sourceId: 's0', quote: 'Paraphrased excerpt.' }],
+      },
+      { section: 'active', note: 'Finish the parser check.' },
+      {
+        section: 'follow_up',
+        note: 'Check the scheduled pursuit.',
+        sources: [{ sourceId: 'missing', quote: 'Still readable.' }],
+      },
+    ]);
+    const html = renderToStaticMarkup(
+      createElement(ResponseActivity, {
+        message: {
+          ...message,
+          parts: [
+            {
+              id: 'full-brief',
+              type: 'compaction',
+              state: 'complete',
+              startedAt: message.createdAt,
+              tokensBefore: 230000,
+              tokensAfter: 43000,
+              summary: JSON.stringify({
+                version: 3,
+                text: raw,
+                sourceOrigins: { s0: 'user_message' },
+              }),
+            },
+          ],
+        },
+      }),
+    );
+    for (const text of [
+      'Keep the frontend local.',
+      'Finish the parser check.',
+      'Check the scheduled pursuit.',
+      'Full model response',
+      'Extra metadata survives.',
+      'Model-provided excerpt',
+      'follow up',
+    ])
+      expect(html).toContain(text);
+    expect(html).toContain('<h5>Active</h5>');
+    expect(html).toContain('User statement');
+    expect(html).toContain('response-compaction-raw');
+    expect(html).not.toContain('response-compaction-raw" open');
+  });
+  it.each([
+    '## Objective\n\n- **Keep all findings** and inspect `settings.ts`.',
+    '[{"section":"context","note":"Keep all findings"},{"unexpected":"Remaining details"}]',
+    '{"objective":"Keep all findings","additionalContext":"Remaining details"}',
+    '```json\n[{"note":"Keep all findings",}]\n```',
+  ])('displays the whole response when its structure differs: %s', (text) => {
+    const html = renderToStaticMarkup(
+      createElement(ResponseActivity, {
+        message: {
+          ...message,
+          parts: [
+            {
+              id: 'readable-brief',
+              type: 'compaction',
+              state: 'complete',
+              startedAt: message.createdAt,
+              tokensBefore: 230000,
+              summary: JSON.stringify({ version: 3, text }),
+            },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain('Keep all findings');
+    if (text.includes('Remaining details')) expect(html).toContain('Remaining details');
+    expect(html).not.toContain('&quot;version&quot;');
   });
   it('expands active reasoning and collapses it at reasoning-end while the response continues', () => {
     const thinking: ChatMessage = {

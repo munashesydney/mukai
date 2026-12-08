@@ -181,7 +181,7 @@ beforeEach(async () => {
           {
             id: 'test-chat',
             name: 'Fixture',
-            contextWindowTokens: 32768,
+            contextWindowTokens: 65536,
             maxOutputTokens: 4096,
             supportsImages: false,
           },

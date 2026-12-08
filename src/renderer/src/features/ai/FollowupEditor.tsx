@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ATTACHMENT_LIMIT, UPLOAD_LIMIT, type ChatFollowup } from '../../../../shared/ai';
+import {
+  ATTACHMENT_LIMIT,
+  UPLOAD_LIMIT,
+  UPLOAD_LIMIT_MB,
+  type ChatFollowup,
+} from '../../../../shared/ai';
 import {
   acceptedAttachments,
   supportsAttachment,
@@ -55,7 +60,7 @@ export function FollowupEditor({
     if (files.length + selected.length > ATTACHMENT_LIMIT)
       return setError('Attach up to four files per message.');
     if (selected.some((file) => !file.size || file.size > UPLOAD_LIMIT))
-      return setError('Each file must be between 1 byte and 10 MB.');
+      return setError(`Each file must be between 1 byte and ${UPLOAD_LIMIT_MB} MB.`);
     setUploading(true);
     setError('');
     try {

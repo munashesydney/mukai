@@ -15,6 +15,8 @@ import type { FileMutationSnapshot } from '../../shared/fileChanges';
 import { computerUseTools } from '../tools/computer_use/execute';
 import { artifactHref, type SavedFileReference } from '../../shared/responseReferences';
 import { terminalSnapshotSchema, missingEnvironmentError } from '../../shared/terminal';
+import { UPLOAD_LIMIT } from '../../shared/ai';
+import { downloadGuestFile } from './downloadFile';
 
 export function computerTools(
   context: RuntimeToolContext & {
@@ -69,10 +71,23 @@ export function computerTools(
           signal,
           budget: name === 'file_operations' ? context.fileBudget : context.budget,
         };
-        if (name === 'media' && (value.attachmentId || value.artifactId))
+        if (name === 'media')
           return executeMedia(
             mediaDefinition.inputSchema.parse(input),
-            { ...runtime, folder: null, vision: context.vision },
+            {
+              ...runtime,
+              folder: null,
+              vision: context.vision,
+              readMediaPath: (path) =>
+                downloadGuestFile(
+                  context.computer,
+                  path,
+                  context.owner,
+                  signal,
+                  UPLOAD_LIMIT,
+                  true,
+                ),
+            },
             options.toolCallId,
           );
         return executeRuntime(
@@ -82,20 +97,6 @@ export function computerTools(
           String(value.action || 'run'),
           String(value.path || value.command || value.sessionId || value.url || ''),
           async () => {
-            if (name === 'media') {
-              const capability =
-                value.action === 'view_image'
-                  ? context.vision
-                  : value.action === 'listen_audio'
-                    ? context.supportsAudio
-                    : value.action === 'view_video'
-                      ? context.supportsVideo
-                      : true;
-              if (!capability)
-                throw new Error(
-                  `The current model has ${value.action === 'listen_audio' ? 'audio' : value.action === 'view_video' ? 'video' : 'image'} input disabled. No media content was delivered.`,
-                );
-            }
             const method =
               name === 'file_operations'
                 ? 'files'

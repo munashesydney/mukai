@@ -1,9 +1,12 @@
 import type { ModelMessage } from 'ai';
+import { UPLOAD_LIMIT } from '../../shared/ai';
 
 export const RESULT_TRUNCATED =
   '[The end was truncated because this tool result was too long for the configured context. Request a smaller range or a more specific result if needed.]';
 export const IMAGE_OMITTED =
   '[Media content was omitted from this tool result because it exceeded the configured context or transport allowance.]';
+export const MEDIA_OMITTED =
+  '[Media bytes were not delivered because they exceeded the available media context or file allowance. The original file is retained; this result contains no media observations.]';
 export const ACTIVITY_TRUNCATED =
   '[Activity preview shortened; the model result is limited separately.]';
 type ToolOutput = Extract<
@@ -213,22 +216,27 @@ function limitToolOutputValue(
     let remaining = Math.max(128, tokens - 32);
     for (const [index, block] of output.value.entries()) {
       if (remaining < 128) {
+        const rest = output.value.slice(index);
         value.push({
           type: 'text',
-          text: output.value
-            .slice(index)
-            .some(
-              (part) =>
-                part.type === 'file' || (part.type === 'text' && part.text.includes(IMAGE_OMITTED)),
-            )
-            ? IMAGE_OMITTED
-            : RESULT_TRUNCATED,
+          text: rest.some(isAudioVideo)
+            ? MEDIA_OMITTED
+            : rest.some(
+                  (part) =>
+                    part.type === 'file' ||
+                    (part.type === 'text' && part.text.includes(IMAGE_OMITTED)),
+                )
+              ? IMAGE_OMITTED
+              : RESULT_TRUNCATED,
         });
         break;
       }
       const size = estimate(block) + 4;
       const reserve = index < output.value.length - 1 ? estimate(RESULT_TRUNCATED) + 16 : 0;
-      if (size <= remaining - reserve && binaryBytes(block) <= binaryAllowance(tokens)) {
+      if (
+        size <= remaining - reserve &&
+        binaryBytes(block) <= blockBinaryAllowance(block, tokens)
+      ) {
         value.push(block);
         remaining -= size;
         continue;
@@ -243,9 +251,9 @@ function limitToolOutputValue(
       } else {
         value.push({
           type: 'text',
-          text: IMAGE_OMITTED,
+          text: isAudioVideo(block) ? MEDIA_OMITTED : IMAGE_OMITTED,
         });
-        remaining -= estimate(IMAGE_OMITTED) + 8;
+        remaining -= estimate(isAudioVideo(block) ? MEDIA_OMITTED : IMAGE_OMITTED) + 8;
       }
     }
     const limited = { ...output, value };
@@ -254,7 +262,15 @@ function limitToolOutputValue(
       return {
         type: 'text',
         value: limitResultText(
-          value.map((block) => (block.type === 'text' ? block.text : IMAGE_OMITTED)).join('\n'),
+          value
+            .map((block) =>
+              block.type === 'text'
+                ? block.text
+                : isAudioVideo(block)
+                  ? MEDIA_OMITTED
+                  : IMAGE_OMITTED,
+            )
+            .join('\n'),
           bytes,
         ),
       };
@@ -275,12 +291,28 @@ function binaryAllowance(tokens: number) {
   // metadata. Keep previews/checkpoints bounded while allowing normal screenshots.
   return Math.max(2 * 1024 * 1024, Math.min(16 * 1024 * 1024, tokens * 64));
 }
+function isAudioVideo(block: unknown) {
+  return Boolean(
+    block &&
+    typeof block === 'object' &&
+    (block as { type?: string }).type === 'file' &&
+    /^(audio|video)\//.test(String((block as { mediaType?: string }).mediaType)),
+  );
+}
+function blockBinaryAllowance(block: unknown, tokens: number) {
+  // Wire bytes and model tokens are separate budgets. Audio/video has the same
+  // per-file cap as uploads; image preview transport retains its smaller budget.
+  return isAudioVideo(block) ? UPLOAD_LIMIT : binaryAllowance(tokens);
+}
 function binaryBytes(block: unknown) {
   if (!block || typeof block !== 'object' || !('type' in block) || block.type !== 'file') return 0;
   const data = (block as { data?: unknown }).data;
   const value = data && typeof data === 'object' && 'data' in data ? data.data : data;
   return typeof value === 'string'
-    ? value.length
+    ? isAudioVideo(block)
+      ? Math.floor((value.replace(/^data:[^,]*,/, '').length * 3) / 4) -
+        (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0)
+      : value.length
     : value instanceof Uint8Array
       ? value.byteLength
       : 0;
@@ -335,6 +367,7 @@ export function limitToolGroups(
   // Retain the newest binary observations first. All tool messages share the
   // transport allowance, independent of parallelism and misleading image headers.
   let binaryRoom = binaryAllowance(tokens);
+  let mediaRoom = UPLOAD_LIMIT * 4;
   for (let index = bounded.length - 1; index >= 0; index--) {
     const message = bounded[index];
     if (message.role !== 'tool') continue;
@@ -348,6 +381,12 @@ export function limitToolGroups(
             ...part.output,
             value: part.output.value.map((block) => {
               const size = binaryBytes(block);
+              if (isAudioVideo(block)) {
+                if (size > UPLOAD_LIMIT || size > mediaRoom)
+                  return { type: 'text' as const, text: MEDIA_OMITTED };
+                mediaRoom -= size;
+                return block;
+              }
               if (size > binaryRoom) return { type: 'text' as const, text: IMAGE_OMITTED };
               binaryRoom -= size;
               return block;

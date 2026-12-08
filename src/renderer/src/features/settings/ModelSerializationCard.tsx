@@ -59,8 +59,8 @@ export function ModelSerializationCard({
           <label htmlFor="model-serialization">Run selected models one at a time</label>
         </h4>
         <p id="model-serialization-help">
-          Selected models share one AI slot across all workspaces. Other selected requests wait;
-          unselected models can run alongside them, within your overall AI limit.
+          Only one selected model can generate at a time across all workspaces. Requests to that
+          model can run together up to your overall AI limit. Other selected models wait.
         </p>
       </div>
       <Toggle
@@ -74,8 +74,8 @@ export function ModelSerializationCard({
         <div className="limits-model-selection">
           <p className="ai-caption">
             Choose local models that should take turns. Leave cloud models and any local models that
-            can run together unselected. This also queues simultaneous requests to the same selected
-            model.
+            can run together unselected. Multiple requests to the same selected model can run
+            together within your maximum concurrent AIs.
           </p>
           {error ? (
             <p role="alert" className="ai-alert">
@@ -136,9 +136,9 @@ export function ModelSerializationCard({
             </>
           )}
           <p className="ai-caption">
-            Prevents overlapping generation in Mukai. Your local model server controls when models
-            are unloaded from memory. Running requests finish before the next selected request
-            starts.
+            Prevents different selected models from generating together in Mukai. A different
+            selected model starts after all requests to the current model finish. Your local model
+            server controls when models are unloaded from memory.
           </p>
         </div>
       )}

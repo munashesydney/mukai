@@ -32,6 +32,7 @@ import { chatGPTError } from './chatgptTransport';
 import { PROVIDER_MAX_RETRIES } from './responsePolicy';
 import { providerToolCallFailure } from './providerToolCallRecovery';
 import { generationTimeoutError } from './generationTimeout';
+import { compatibleUsageFetch } from './compatibleUsageFetch';
 import { providerResponseTimeouts } from '../../shared/providerTimeouts';
 import {
   effectiveReasoning,
@@ -174,6 +175,7 @@ export function safeProviderError(error: unknown) {
   return 'Could not complete the provider request. Check the connection, credentials, model, and account balance, then retry.';
 }
 export class ProviderService {
+  private usageUnsupported = new Set<string>();
   private key: Buffer;
   readonly chatgpt: ChatGPTService;
   constructor(
@@ -617,9 +619,16 @@ export class ProviderService {
         return wrapLanguageModel({
           model: createOpenAICompatible({
             name: 'mukai-custom',
+            includeUsage: true,
             baseURL: String(provider.baseUrl),
             apiKey,
-            fetch: secureFetch,
+            fetch: compatibleUsageFetch(
+              secureFetch,
+              () => this.usageUnsupported.has(provider.baseUrl),
+              () => {
+                this.usageUnsupported.add(provider.baseUrl);
+              },
+            ),
           })(id),
           middleware: [
             compatibleImageMiddleware,

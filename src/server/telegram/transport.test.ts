@@ -91,8 +91,28 @@ it('streams text only, keeping reasoning, tools, and approval payloads local', (
   output.start();
   output.emit({ type: 'delta', id: 'answer', text: 'Hello', partId: 'text-1' });
   output.emit({ type: 'reasoning', id: 'answer', text: 'private reasoning' });
+  output.emit({
+    type: 'activity',
+    id: 'answer',
+    activity: {
+      id: 'private-tool',
+      tool: 'tool',
+      action: 'run',
+      path: 'private-path',
+      status: 'running',
+      summary: 'private tool result',
+    },
+  });
   output.emit({ type: 'approval', id: 'sensitive-approval-id' });
-  expect(draft.mock.calls.map((call) => call[1])).toEqual(['', 'Hello', '']);
+  expect(draft.mock.calls.map((call) => call[1])).toEqual([
+    'Working on your request…',
+    'Hello',
+    'Thinking…',
+    'Working…',
+    'Waiting for your approval or answer. Use /approvals to review it.',
+  ]);
   expect(approval).toHaveBeenCalledOnce();
   expect(JSON.stringify(draft.mock.calls)).not.toContain('private reasoning');
+  expect(JSON.stringify(draft.mock.calls)).not.toContain('private-path');
+  expect(JSON.stringify(draft.mock.calls)).not.toContain('private tool result');
 });

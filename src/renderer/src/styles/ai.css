@@ -1289,6 +1289,11 @@
   min-width: 0;
   max-width: 260px;
 }
+@media (max-width: 480px) {
+  .response-tool--coworker .response-bot-preview {
+    display: none;
+  }
+}
 .response-tool--reply {
   animation: delegated-reply-arrive 0.22s ease-out;
 }
@@ -1682,6 +1687,9 @@ ol.response-compaction-items {
   margin: 4px 0 0;
   padding-left: 10px;
   border-left: 2px solid var(--line);
+}
+.response-compaction-raw {
+  margin-top: 20px;
 }
 .response-work {
   margin: 12px 0 18px;

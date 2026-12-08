@@ -159,9 +159,10 @@ export class WorkspaceFileService {
     maxBytes = FILE_LIMIT,
     signal?: AbortSignal,
     range?: { offset: number; length: number; version?: string },
+    allowAbsolute = false,
   ) {
     signal?.throwIfAborted();
-    const target = await this.path(value);
+    const target = await this.path(value, false, allowAbsolute);
     const file = await open(target.absolute, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
     try {
       const info = await file.stat();

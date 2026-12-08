@@ -1516,6 +1516,38 @@ describe('AI-owned pursuits and scheduled runs', () => {
     expect(repository.find(pursuit.id)!.nextRunAt).toBeNull();
     repository.finish(run.id, 'complete', 'Verified.', null, 'completed', now);
   });
+  it('preserves the live schedule and instructions when an update omits or nulls firstRunAt', () => {
+    const repository = new PursuitRepository(api.store);
+    const now = Date.now();
+    const pursuit = repository.create('default', 'scout', input, now);
+    // A prose-only update with the schema default null must neither move nor fire the wake.
+    const edited = repository.update(pursuit.id, {
+      ...input,
+      objective: 'Revised objective with different prose.',
+      firstRunAt: null,
+    });
+    expect(edited).toMatchObject({
+      objective: 'Revised objective with different prose.',
+      nextRunAt: pursuit.nextRunAt,
+      nextRunReason: 'First pursuit run',
+      nextRunInstructions: input.objective,
+    });
+    expect(repository.due(now)).not.toContain(pursuit.id);
+    // Only an explicit future firstRunAt reschedules, and instructions stay run-owned.
+    const later = new Date(now + 172800000).toISOString();
+    const rescheduled = repository.update(pursuit.id, {
+      ...input,
+      objective: 'Third revision.',
+      firstRunAt: later,
+    });
+    expect(rescheduled).toMatchObject({
+      nextRunAt: later,
+      nextRunReason: 'Schedule updated',
+      nextRunInstructions: input.objective,
+    });
+    expect(repository.due(now)).not.toContain(pursuit.id);
+    repository.remove(pursuit.id);
+  });
   it('preserves existing schedules and legacy interval data during the upgrade', () => {
     const legacy = new DatabaseSync(':memory:');
     try {

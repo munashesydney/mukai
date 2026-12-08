@@ -9,6 +9,7 @@ import {
   limitToolOutput,
   resultPreview,
   mediaDeliveryState,
+  MEDIA_OMITTED,
 } from './toolResultPolicy';
 
 describe('bounded tool results', () => {
@@ -63,7 +64,27 @@ describe('bounded tool results', () => {
       results.content
         .filter((part) => part.type === 'tool-result')
         .map((part) => mediaDeliveryState(part.output)),
-    ).toEqual(['included', 'omitted']);
+    ).toEqual(['included', 'included']);
+  });
+  it('delivers a 27 MiB video as media independently of text and screenshot transport limits', () => {
+    const data = Buffer.alloc(27 * 1024 * 1024, 7).toString('base64');
+    const video = {
+      type: 'content' as const,
+      value: [
+        {
+          type: 'text' as const,
+          text: JSON.stringify({ result: { mediaIncluded: true, mediaDelivery: 'included' } }),
+        },
+        { type: 'file' as const, mediaType: 'video/mp4', data: { type: 'data' as const, data } },
+      ],
+    };
+    const limited = limitToolOutput(video, 40000, estimateTokens);
+    expect(mediaDeliveryState(limited)).toBe('included');
+    expect(limited).toEqual(video);
+    const omitted = limitToolOutput(video, 1000, estimateTokens);
+    expect(mediaDeliveryState(omitted)).toBe('omitted');
+    expect(JSON.stringify(omitted)).toContain(MEDIA_OMITTED);
+    expect(JSON.stringify(omitted)).not.toContain(RESULT_TRUNCATED);
   });
   it('reports actual image delivery after pixel and shared binary limits', () => {
     const header = Buffer.alloc(24);

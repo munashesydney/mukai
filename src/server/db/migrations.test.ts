@@ -10,6 +10,12 @@ import { WorkspaceRepository } from '../repositories/workspaceRepository';
 import { Database } from './database';
 import { seedTestBot } from '../testFixtures';
 import { ChatFollowupRepository } from '../repositories/chatFollowupRepository';
+import { NotificationRepository } from '../repositories/notificationRepository';
+import { TelegramConnectionRepository } from '../repositories/telegramConnectionRepository';
+import { TelegramEventRepository } from '../repositories/telegramEventRepository';
+import { scoutBot } from '../services/botService';
+import { TelegramJobRepository } from '../repositories/telegramJobRepository';
+import { TelegramSessionRepository } from '../repositories/telegramSessionRepository';
 
 let dir = '';
 afterEach(() => {
@@ -19,6 +25,124 @@ afterEach(() => {
   }
 });
 describe('Existing database upgrades', () => {
+  it('backfills reply destinations for delivered Telegram answers and retains them through cleanup', () => {
+    dir = mkdtempSync(join(tmpdir(), 'mukai-upgrade-'));
+    let database = new Database(dir);
+    seedTestBot(database);
+    const connections = new TelegramConnectionRepository(database);
+    connections.replace('connection', 'encrypted', {
+      id: 1,
+      username: 'TestBot',
+      firstName: 'Test',
+    });
+    connections.approve({ id: 42, firstName: 'Owner' }, 1);
+    const connection = connections.get()!;
+    const session = new TelegramSessionRepository(database).select(
+      connection.id,
+      42,
+      'default',
+      'scout',
+    );
+    let jobs = new TelegramJobRepository(database);
+    jobs.enqueue(session, 'Original task', 1, 'legacy-task');
+    jobs.complete(jobs.jobs('queued')[0], ['First part', 'Second part'], 'done');
+    jobs.delivered('legacy-task:0', 101);
+    jobs.delivered('legacy-task:1', 102);
+    database.db.exec(
+      'ALTER TABLE telegram_outbox DROP COLUMN context_id; DROP TABLE telegram_message_contexts; DROP TABLE telegram_contexts;',
+    );
+    database.run(
+      'DELETE FROM schema_migrations WHERE version=?',
+      migrations.findIndex((sql) => sql.includes('CREATE TABLE telegram_contexts')) + 1,
+    );
+    database.db.close();
+    database = new Database(dir);
+    try {
+      jobs = new TelegramJobRepository(database);
+      database.run('UPDATE telegram_outbox SET created_at=?', Date.now() - 8 * 86400000);
+      database.run('UPDATE telegram_chat_jobs SET created_at=?', Date.now() - 8 * 86400000);
+      jobs.prune();
+      expect(database.all('SELECT id FROM telegram_outbox')).toEqual([]);
+      expect(database.all('SELECT id FROM telegram_chat_jobs')).toEqual([]);
+      for (const id of [101, 102])
+        expect(
+          jobs.contexts.reply(connection.id, connection.authorizationId, 42, id),
+        ).toMatchObject({
+          conversationId: session.conversationId,
+          workspaceId: 'default',
+          botId: 'scout',
+        });
+      expect(jobs.contexts.reply(connection.id, 'different-pairing', 42, 101)).toBeUndefined();
+      expect(
+        jobs.contexts.reply(connection.id, connection.authorizationId, 43, 101),
+      ).toBeUndefined();
+      expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+      database.run('DELETE FROM conversations WHERE id=?', session.conversationId);
+      expect(database.all('SELECT * FROM telegram_contexts')).toEqual([]);
+      expect(database.all('SELECT * FROM telegram_message_contexts')).toEqual([]);
+    } finally {
+      database.db.close();
+    }
+  });
+
+  it('preserves notification forwarding history through upgrades and expired-event cleanup', () => {
+    dir = mkdtempSync(join(tmpdir(), 'mukai-upgrade-'));
+    let database = new Database(dir);
+    seedTestBot(database);
+    const connections = new TelegramConnectionRepository(database);
+    connections.replace('connection', 'encrypted', {
+      id: 1,
+      username: 'TestBot',
+      firstName: 'Test',
+    });
+    connections.approve({ id: 42, firstName: 'Owner' }, 1);
+    connections.setAccess([{ workspaceId: 'default', botId: null }]);
+    const connection = connections.get()!;
+    database.run(
+      "INSERT INTO messages(id,bot_id,conversation_id,request_id,role,content,status,created_at) VALUES('source','scout','bot-scout','request','assistant','','complete','now')",
+    );
+    const notifications = new NotificationRepository(database);
+    const ids = ['expired', 'resolved', 'never-forwarded'].map(
+      (title) =>
+        notifications.notify(scoutBot(), 'source', title, { title, message: 'Saved update' })
+          .notificationId,
+    );
+    const events = new TelegramEventRepository(database);
+    for (const id of ids.slice(0, 2))
+      events.create(connection, 'notification', id, 'default', 'scout');
+    database.run("UPDATE telegram_events SET state='resolved' WHERE source_id=?", ids[1]);
+    database.run('UPDATE telegram_events SET expires_at=?', Date.now() - 8 * 86400000);
+    // Model an existing installation that has event records but no durable history yet.
+    database.db.exec('DROP TABLE telegram_notification_history');
+    database.run(
+      'DELETE FROM schema_migrations WHERE version=?',
+      migrations.findIndex((sql) => sql.includes('CREATE TABLE telegram_notification_history')) + 1,
+    );
+    database.db.close();
+
+    database = new Database(dir);
+    try {
+      const upgraded = new TelegramEventRepository(database);
+      upgraded.prune();
+      expect(database.all('SELECT id FROM telegram_events')).toEqual([]);
+      expect(upgraded.notifications(connection).map((row) => row.id)).toEqual([ids[2]]);
+      expect(upgraded.notifications(connection, false)).toHaveLength(3);
+      // History remains scoped to the paired account, just like the old event records.
+      expect(
+        upgraded.notifications({ ...connection, authorizationId: 'new-pairing' }),
+      ).toHaveLength(3);
+      expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+      database.run('DELETE FROM bot_notifications WHERE id=?', ids[0]);
+      expect(database.all('SELECT notification_id FROM telegram_notification_history')).toEqual([
+        { notification_id: ids[1] },
+      ]);
+      new TelegramConnectionRepository(database).remove();
+      expect(database.all('SELECT * FROM telegram_notification_history')).toEqual([]);
+    } finally {
+      database.db.close();
+    }
+  });
+
   it('adds attachment ownership while preserving existing text follow-ups', () => {
     dir = mkdtempSync(join(tmpdir(), 'mukai-upgrade-'));
     let database = new Database(dir);

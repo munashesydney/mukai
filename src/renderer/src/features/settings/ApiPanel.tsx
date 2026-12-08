@@ -48,6 +48,8 @@ export function ApiPanel() {
     return value.token;
   }
 
+  const mcpUrl = baseUrl ? baseUrl + '/mcp' : '';
+
   return (
     <section className="provider-panel api-settings-panel">
       <SettingsHeading
@@ -135,6 +137,30 @@ export function ApiPanel() {
               </button>
             </div>
             <p className="ai-caption">This token grants access to your Mukai. Keep it private.</p>
+          </div>
+          <div>
+            <label htmlFor="mukai-api-mcp-url">MCP endpoint</label>
+            <div className="api-connection-row">
+              <input id="mukai-api-mcp-url" value={mcpUrl} readOnly spellCheck={false} />
+              <button
+                className="button button--secondary"
+                disabled={!mcpUrl || busy}
+                onClick={() =>
+                  void action(async () => {
+                    await copyText(mcpUrl);
+                    setNotice('MCP endpoint copied.');
+                  })
+                }
+              >
+                <Copy size={15} />
+                Copy endpoint
+              </button>
+            </div>
+            <p className="ai-caption">
+              Add this URL as a Streamable HTTP MCP server and authenticate with the Mukai token as
+              a bearer credential. It exposes Mukai control tools only: workspaces, bots,
+              conversations, messages, artifacts, and approvals.
+            </p>
           </div>
         </div>
       </SettingsCard>

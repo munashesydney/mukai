@@ -126,7 +126,12 @@ export class AIConcurrency {
   private blockedBySelectedModel(work: AIWorkContext, settings: ModelSerializationSettings) {
     return (
       this.selected(work, settings) &&
-      [...this.active.values()].some((entry) => this.selected(entry.work, settings))
+      [...this.active.values()].some(
+        (entry) =>
+          this.selected(entry.work, settings) &&
+          (this.providerKey(entry.work) !== this.providerKey(work) ||
+            entry.work.modelId !== work.modelId),
+      )
     );
   }
   snapshot(): AIActivity {

@@ -3,8 +3,8 @@ import type { RuntimeOwner } from '../../shared/runtime';
 import { ApiError } from '../config';
 
 export const PROTOCOL_VERSION = 1;
-// Revision 23 adds compact process activity reads for chat refreshes.
-export const GUEST_REVISION = 24;
+// Revision 25 supports chunked reads of absolute media paths.
+export const GUEST_REVISION = 25;
 export const FRAME_LIMIT = 24 * 1024 * 1024;
 export const methods = [
   'terminal',

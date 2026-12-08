@@ -12,6 +12,7 @@ import {
   Webhook,
   Clock,
   BookOpen,
+  Pin,
 } from 'lucide-react';
 import { useState } from 'react';
 import type { Bot, Workspace } from '../../../../shared/ai';
@@ -385,6 +386,13 @@ export function WorkspaceSidebar({
             >
               <Clock size={18} />
               <span>Custom jobs</span>
+            </button>
+            <button
+              className={`sidebar-row ${isSelected('pinned-notes') ? 'is-selected' : ''}`}
+              onClick={() => onSelect({ section: 'tools', item: 'pinned-notes' })}
+            >
+              <Pin size={18} />
+              <span>Pinned notes</span>
             </button>
             <button
               className={`sidebar-row ${isSelected('skills') ? 'is-selected' : ''}`}

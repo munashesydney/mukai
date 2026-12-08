@@ -6,18 +6,21 @@ import { executeRuntime, type RuntimeToolContext } from '../runtimeContext';
 import { resultPreview } from '../../services/toolResultPolicy';
 import { imageDefinition, type ImageInput } from './definition';
 import { artifactHref, attachmentHref } from '../../../shared/responseReferences';
+import { UPLOAD_LIMIT, UPLOAD_LIMIT_MB } from '../../../shared/ai';
 
-const FILE_LIMIT = 10 * 1024 * 1024;
+const FILE_LIMIT = UPLOAD_LIMIT;
 const PIXEL_LIMIT = 40_000_000;
 const OUTPUT_LIMIT = 10 * 1024 * 1024;
 export type ImageSource = (input: {
   attachmentId?: string;
   artifactId?: string;
 }) => Promise<{ bytes: Buffer; name: string }>;
+export type ImagePathSource = (path: string) => Promise<{ bytes: Buffer; name: string }>;
 type ImageContext = RuntimeToolContext & {
   folder: string | null;
   vision: boolean;
   readImage?: ImageSource;
+  readImagePath?: ImagePathSource;
 };
 
 export function executeImage(input: ImageInput, context: ImageContext, callId: string) {
@@ -47,7 +50,14 @@ export function executeImage(input: ImageInput, context: ImageContext, callId: s
       bytes = source.bytes;
       sourceName = source.name;
       if (!bytes.length || bytes.length > FILE_LIMIT)
-        throw new Error('The image is empty or exceeds the 10 MiB limit.');
+        throw new Error(`The image is empty or exceeds the ${UPLOAD_LIMIT_MB} MiB limit.`);
+    } else if (input.path && context.readImagePath) {
+      const source = await context.readImagePath(input.path);
+      bytes = source.bytes;
+      sourceName = source.name;
+      path = input.path;
+      if (!bytes.length || bytes.length > FILE_LIMIT)
+        throw new Error(`The image is empty or exceeds the ${UPLOAD_LIMIT_MB} MiB limit.`);
     } else {
       if (!input.path) throw new Error('No image path was supplied.');
       if (input.path.includes('\0')) throw new Error('The image path contains a null character.');
@@ -60,7 +70,9 @@ export function executeImage(input: ImageInput, context: ImageContext, callId: s
       try {
         const info = await file.stat();
         if (!info.isFile() || info.size < 1 || info.size > FILE_LIMIT)
-          throw new Error('The source is not a regular image file between 1 byte and 10 MiB.');
+          throw new Error(
+            `The source is not a regular image file between 1 byte and ${UPLOAD_LIMIT_MB} MiB.`,
+          );
         // Bound the read even if the file grows between stat and read.
         const buffer = Buffer.alloc(Math.min(info.size + 1, FILE_LIMIT + 1));
         let length = 0;
@@ -71,7 +83,9 @@ export function executeImage(input: ImageInput, context: ImageContext, callId: s
           length += chunk.bytesRead;
         }
         if (length > info.size || length > FILE_LIMIT)
-          throw new Error('The image changed while reading or exceeds the 10 MiB limit. ');
+          throw new Error(
+            `The image changed while reading or exceeds the ${UPLOAD_LIMIT_MB} MiB limit.`,
+          );
         bytes = buffer.subarray(0, length);
       } finally {
         await file.close();

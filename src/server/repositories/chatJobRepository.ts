@@ -1,11 +1,13 @@
 import type { ModelMessage } from 'ai';
 import type { ChatActivity, ContextUsage, ResponsePart } from '../../shared/ai';
 import type { Database } from '../db/database';
+import { CheckpointMedia } from './checkpointMedia';
 
 export interface ChatCheckpoint {
   messages: ModelMessage[];
   steeringRequests?: { id: string; messageIndex: number }[];
   usage: ContextUsage;
+  contextFactor?: number;
   steps: number;
   emptyReplyRecoveries?: number;
   reasoningEchoRecoveries?: number;
@@ -74,7 +76,10 @@ export interface ApprovalStepCall {
 
 // Checkpoints contain model context, never provider credentials or request headers.
 export class ChatJobRepository {
-  constructor(private database: Database) {}
+  private media: CheckpointMedia;
+  constructor(private database: Database) {
+    this.media = new CheckpointMedia(database);
+  }
   delegation(messageId: string, toolCallId: string): BotDelegation | undefined {
     const row = this.database.get(
       'SELECT * FROM bot_delegations WHERE parent_message_id=? AND tool_call_id=?',
@@ -281,14 +286,26 @@ export class ChatJobRepository {
       'SELECT approval_step_json FROM chat_jobs WHERE message_id=?',
       id,
     );
-    return row?.approval_step_json ? JSON.parse(String(row.approval_step_json)) : [];
+    return row?.approval_step_json
+      ? this.media.decode<ApprovalStepCall[]>(id, String(row.approval_step_json))
+      : [];
   }
   private saveApprovalStep(id: string, calls: ApprovalStepCall[]) {
-    this.database.run(
-      'UPDATE chat_jobs SET approval_step_json=? WHERE message_id=?',
-      JSON.stringify(calls),
+    const checkpoint = this.database.get(
+      'SELECT checkpoint_json FROM chat_jobs WHERE message_id=?',
       id,
     );
+    if (!checkpoint) return;
+    const encoded = this.media.encode(calls);
+    this.media.atomic(() => {
+      this.database.run(
+        'UPDATE chat_jobs SET approval_step_json=? WHERE message_id=?',
+        encoded.json,
+        id,
+      );
+      this.media.store(id, encoded.blobs);
+      this.media.prune(id, encoded.json, String(checkpoint.checkpoint_json));
+    });
   }
   approvalCall(id: string, call: ApprovalStepCall) {
     const calls = this.approvalStep(id);
@@ -307,7 +324,7 @@ export class ChatJobRepository {
     const row = this.database.get('SELECT checkpoint_json FROM chat_jobs WHERE message_id=?', id);
     if (!row) return [];
     try {
-      const checkpoint = JSON.parse(String(row.checkpoint_json)) as ChatCheckpoint;
+      const checkpoint = this.media.decode<ChatCheckpoint>(id, String(row.checkpoint_json));
       const ids = new Set(activity.map((item) => item.id));
       const results = new Map<string, unknown>();
       for (const message of checkpoint.messages) {
@@ -346,7 +363,7 @@ export class ChatJobRepository {
     )
       return;
     try {
-      const value = JSON.parse(String(row.checkpoint_json)) as ChatCheckpoint;
+      const value = this.media.decode<ChatCheckpoint>(id, String(row.checkpoint_json));
       if (Array.isArray(value.messages) && value.usage && Number.isFinite(value.steps))
         return value;
     } catch {
@@ -354,21 +371,23 @@ export class ChatJobRepository {
     }
   }
   save(id: string, fingerprint: string, value: ChatCheckpoint) {
-    const json = JSON.stringify(value, (_key, item: unknown) =>
-      item instanceof Uint8Array ? Buffer.from(item).toString('base64') : item,
-    );
+    const { json, blobs } = this.media.encode(value);
     if (Buffer.byteLength(json) > 32 * 1024 * 1024)
       throw new ChatCheckpointError(
-        'The working context is too large to checkpoint safely. Completed work is saved; use a smaller model context or request.',
+        'The saved text and tool state exceeds the checkpoint storage limit. Completed work is saved; retry with a smaller request.',
       );
-    this.database.run(
-      `INSERT INTO chat_jobs(message_id,checkpoint_json,fingerprint,in_flight,updated_at) VALUES(?,?,?,0,?)
+    this.media.atomic(() => {
+      this.database.run(
+        `INSERT INTO chat_jobs(message_id,checkpoint_json,fingerprint,in_flight,updated_at) VALUES(?,?,?,0,?)
        ON CONFLICT(message_id) DO UPDATE SET checkpoint_json=excluded.checkpoint_json,fingerprint=excluded.fingerprint,in_flight=0,updated_at=excluded.updated_at,approval_step_json=NULL`,
-      id,
-      json,
-      fingerprint,
-      new Date().toISOString(),
-    );
+        id,
+        json,
+        fingerprint,
+        new Date().toISOString(),
+      );
+      this.media.store(id, blobs);
+      this.media.prune(id, json);
+    });
   }
   beforeTool(id: string, toolCallId?: string) {
     // Mark uncertainty BEFORE a side effect. A crash cannot cause an automatic replay.

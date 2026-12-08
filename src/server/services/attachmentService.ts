@@ -3,7 +3,7 @@ import { extname, join, basename } from 'node:path';
 import mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 import yauzl from 'yauzl';
-import { ATTACHMENT_LIMIT, UPLOAD_LIMIT } from '../../shared/ai';
+import { ATTACHMENT_LIMIT, UPLOAD_LIMIT, UPLOAD_LIMIT_MB } from '../../shared/ai';
 import { randomUUID } from 'node:crypto';
 import type { AttachmentRecord } from '../models/entities';
 import { publicAttachment } from '../models/entities';
@@ -98,7 +98,7 @@ export class AttachmentService {
     conversationId = 'bot-' + botId,
   ) {
     if (!buffer.length || buffer.length > UPLOAD_LIMIT)
-      throw new ApiError(413, 'Files must be between 1 byte and 10 MB.');
+      throw new ApiError(413, `Files must be between 1 byte and ${UPLOAD_LIMIT_MB} MB.`);
     const name = [...basename(originalName.replace(/\\/g, '/'))]
       .filter((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127)
       .join('')
@@ -162,7 +162,7 @@ export class AttachmentService {
     } else
       throw new ApiError(
         400,
-        'Supported files: PNG, JPEG, WebP, WAV, MP3, MP4, MOV, PDF, DOCX, and common UTF-8 text/code files. Each file must be 10 MB or smaller.',
+        `Supported files: PNG, JPEG, WebP, WAV, MP3, MP4, MOV, PDF, DOCX, and common UTF-8 text/code files. Each file must be ${UPLOAD_LIMIT_MB} MB or smaller.`,
       );
     if (kind === 'text' && !text?.trim())
       throw new ApiError(

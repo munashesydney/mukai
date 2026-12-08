@@ -1,4 +1,5 @@
 export const telegramCommands = [
+  { command: 'status', description: 'Show the current conversation and controls' },
   { command: 'workspaces', description: 'Choose a Mukai workspace' },
   { command: 'new', description: 'Start a fresh conversation in this workspace' },
   { command: 'stop', description: 'Stop the current response and queued messages' },

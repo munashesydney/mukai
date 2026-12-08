@@ -23,6 +23,7 @@ import { MemoryPagination } from './MemoryPagination';
 import { MemoryActivity } from './MemoryActivity';
 import { MemoryRecalls } from './MemoryRecalls';
 import { MemoryTabHeading } from './MemoryTabHeading';
+import { PinnedNotes } from './PinnedNotes';
 import { memorySourceLabel, reviewMessages } from './memoryEvidence';
 
 const memoryTabs = [
@@ -31,6 +32,7 @@ const memoryTabs = [
   ['activity', 'Captures'],
   ['runs', 'Reviews'],
   ['recall', 'Recall'],
+  ['pinned', 'Pinned notes'],
   ['preferences', 'Preferences'],
 ] as const;
 const factsPerPage = 24;
@@ -630,6 +632,7 @@ export function MemoryPanel({ workspaceId }: { workspaceId: string }) {
               />
             )}
             {view === 'recall' && <MemoryRecalls recalls={snapshot.recalls} />}
+            {view === 'pinned' && <PinnedNotes key={workspaceId} workspaceId={workspaceId} />}
             {typeof confirmation === 'object' && confirmation && (
               <ConfirmationModal
                 title="Forget this source?"

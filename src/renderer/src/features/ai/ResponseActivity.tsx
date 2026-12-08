@@ -18,9 +18,17 @@ import {
   Headphones,
   Video,
   Code,
+  MessageCircle,
+  Users,
 } from 'lucide-react';
 import type { ChatActivity, ChatMessage, ResponsePart } from '../../../../shared/ai';
-import { compactionNotebookSchema, compactionSections } from '../../../../shared/compaction';
+import {
+  compactionNotebookSchema,
+  compactionSections,
+  handoverDisplay,
+  compactionResponseMarkdown,
+  type HandoverDisplayEntry,
+} from '../../../../shared/compaction';
 import { formatWorkDuration, responsePresentation } from '../../../../shared/responseParts';
 import { MessageMarkdown } from './MessageMarkdown';
 import { ReferencedMessage } from './ReferencedMessage';
@@ -51,6 +59,9 @@ const actionLabels: Record<string, string> = {
   read_video: 'Read video metadata',
   view_video: 'Viewed video',
   receive_message: 'Reply from',
+  receive_steer: 'Steer from',
+  steer: 'Steered',
+  coworker_started: 'Coworker started:',
   wait_for_bots: 'Waited for delegated bots',
 };
 
@@ -80,6 +91,14 @@ function ToolRow({ activity, message }: { activity: ChatActivity; message: ChatM
       (activity.tool === 'media' && activity.action === 'view_image'));
 
   const openConversation = useContext(ConversationNavigation);
+  const conversation = activity.coworker || activity.delegation;
+  const isMessage = ['receive_message', 'receive_steer', 'steer'].includes(activity.action);
+  const messageLabel =
+    activity.action === 'receive_message'
+      ? 'Reply'
+      : activity.action === 'steer'
+        ? 'Sent steer'
+        : 'Received steer';
   const pursuitLabels: Record<string, string> = {
     create: 'Created pursuit',
     update: 'Updated pursuit',
@@ -89,27 +108,31 @@ function ToolRow({ activity, message }: { activity: ChatActivity; message: ChatM
     complete: 'Completed pursuit',
   };
   const Icon =
-    activity.tool === 'execute_code'
-      ? Code
-      : activity.tool === 'ask'
-        ? MessageCircleQuestion
-        : activity.tool === 'image' || activity.tool === 'media'
-          ? activity.action.includes('audio')
-            ? Headphones
-            : activity.action.includes('video')
-              ? Video
-              : Image
-          : activity.tool === 'terminal'
-            ? Terminal
-            : activity.tool === 'browser'
-              ? Globe
-              : activity.tool === 'manage_pursuit'
-                ? Target
-                : activity.action === 'search_files'
-                  ? Search
-                  : ['write_file', 'patch', 'create_directory'].includes(activity.action)
-                    ? Pencil
-                    : FileText;
+    activity.action === 'coworker_started'
+      ? Users
+      : isMessage
+        ? MessageCircle
+        : activity.tool === 'execute_code'
+          ? Code
+          : activity.tool === 'ask'
+            ? MessageCircleQuestion
+            : activity.tool === 'image' || activity.tool === 'media'
+              ? activity.action.includes('audio')
+                ? Headphones
+                : activity.action.includes('video')
+                  ? Video
+                  : Image
+              : activity.tool === 'terminal'
+                ? Terminal
+                : activity.tool === 'browser'
+                  ? Globe
+                  : activity.tool === 'manage_pursuit'
+                    ? Target
+                    : activity.action === 'search_files'
+                      ? Search
+                      : ['write_file', 'patch', 'create_directory'].includes(activity.action)
+                        ? Pencil
+                        : FileText;
   const running = activity.status === 'running';
   const problem = activity.status === 'failed' || activity.status === 'interrupted';
   const label = (
@@ -135,22 +158,20 @@ function ToolRow({ activity, message }: { activity: ChatActivity; message: ChatM
           {activity.path}
         </span>
       </span>
-      {activity.action === 'receive_message' && (
-        <span className="response-bot-preview">{activity.summary.slice(0, 140)}</span>
-      )}
+      {isMessage && <span className="response-bot-preview">{activity.summary.slice(0, 140)}</span>}
       {problem && <CircleAlert size={13} aria-label={activity.status} />}
-      {activity.delegation && openConversation && (
+      {conversation && openConversation && (
         <button
           type="button"
           className="text-button response-delegation-link"
-          aria-label={`Open bot conversation with ${activity.delegation.botName}`}
+          aria-label={`Open bot conversation with ${conversation.botName}`}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            openConversation(activity.delegation!.conversationId);
+            openConversation(conversation.conversationId);
           }}
         >
-          Open bot conversation
+          {activity.coworker ? 'Open chat' : 'Open bot conversation'}
         </button>
       )}
     </>
@@ -173,7 +194,7 @@ function ToolRow({ activity, message }: { activity: ChatActivity; message: ChatM
     );
   return (
     <details
-      className={`response-tool response-tool--${activity.status}${activity.action === 'receive_message' ? ' response-tool--reply' : ''}`}
+      className={`response-tool response-tool--${activity.status}${isMessage ? ' response-tool--reply' : ''}${activity.coworker ? ' response-tool--coworker' : ''}`}
     >
       <summary>
         {label}
@@ -181,15 +202,17 @@ function ToolRow({ activity, message }: { activity: ChatActivity; message: ChatM
       </summary>
       <div className="response-tool-detail">
         <small>
-          {activity.action === 'receive_message' ? (
-            `${activity.path} · Reply`
+          {isMessage ? (
+            `${activity.path} · ${messageLabel}`
+          ) : activity.action === 'coworker_started' ? (
+            `${activity.path} · Coworker notice`
           ) : (
             <>
               {activity.tool.replaceAll('_', ' ')} · {activity.action} · {activity.status}
             </>
           )}
         </small>
-        {activity.action === 'receive_message' ? (
+        {isMessage ? (
           <MessageMarkdown text={activity.summary} />
         ) : (
           <p>
@@ -351,6 +374,73 @@ function ReasoningPart({
   );
 }
 
+function originLabel(origin: string) {
+  return (
+    {
+      user_message: 'User statement',
+      assistant_report: 'Assistant note',
+      tool_output: 'Tool result',
+      legacy_memory: 'Earlier memory',
+    }[origin] || 'Saved note'
+  );
+}
+
+function HandoverContent({
+  entries,
+  unchecked = false,
+}: {
+  entries: HandoverDisplayEntry[];
+  unchecked?: boolean;
+}) {
+  const known = new Set<string>(compactionSections.map(([key]) => key));
+  const sections = [
+    ...compactionSections,
+    ...[...new Set(entries.map((item) => item.section))]
+      .filter((section) => !known.has(section))
+      .map((section) => [section, section.replaceAll('_', ' ')] as const),
+  ];
+  return (
+    <div className="response-compaction-handover">
+      {sections.map(([section, label]) => {
+        const items = entries.filter((item) => item.section === section);
+        if (!items.length) return null;
+        const List = section === 'next' ? 'ol' : 'ul';
+        return (
+          <section key={section}>
+            <h5>{label}</h5>
+            <List className="response-compaction-items">
+              {items.map((item, index) => (
+                <li key={index}>
+                  <MessageMarkdown text={item.note} />
+                  {item.evidence.length > 0 && (
+                    <details className="response-compaction-sources">
+                      <summary>
+                        <ChevronDown size={12} className="response-chevron" aria-hidden="true" />
+                        Sources ({item.evidence.length})
+                      </summary>
+                      {item.evidence.map((source, sourceIndex) => (
+                        <div key={sourceIndex}>
+                          <small>
+                            {originLabel(source.origin)}
+                            {unchecked && ' · Model-provided excerpt'}
+                          </small>
+                          <blockquote>
+                            <MessageMarkdown text={source.quote} />
+                          </blockquote>
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                </li>
+              ))}
+            </List>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 function CompactionBrief({ text }: { text: string }) {
   let saved;
   try {
@@ -359,52 +449,32 @@ function CompactionBrief({ text }: { text: string }) {
   } catch {
     // Older summaries may contain prose.
   }
-  if (!saved) return <MessageMarkdown text={text} />;
-  const originLabel = (origin: string) =>
-    ({
-      user_message: 'User statement',
-      assistant_report: 'Assistant note',
-      tool_output: 'Tool result',
-      legacy_memory: 'Earlier memory',
-    })[origin] || 'Saved note';
-  if (saved.version === 2) {
-    const entries = saved.entries;
+  if (!saved) return <MessageMarkdown text={compactionResponseMarkdown(text)} />;
+  if (saved.version === 3) {
+    const entries = handoverDisplay(saved.text, saved.sourceOrigins);
     return (
-      <div className="response-compaction-handover">
-        {compactionSections.map(([section, label]) => {
-          const items = entries.filter((item) => item.section === section);
-          if (!items.length) return null;
-          const List = section === 'next' ? 'ol' : 'ul';
-          return (
-            <section key={section}>
-              <h5>{label}</h5>
-              <List className="response-compaction-items">
-                {items.map((item, index) => (
-                  <li key={index}>
-                    <MessageMarkdown text={item.note} />
-                    <details className="response-compaction-sources">
-                      <summary>
-                        <ChevronDown size={12} className="response-chevron" aria-hidden="true" />
-                        Sources ({item.evidence.length})
-                      </summary>
-                      {item.evidence.map((source, sourceIndex) => (
-                        <div key={sourceIndex}>
-                          <small>{originLabel(source.origin)}</small>
-                          <blockquote>
-                            <MessageMarkdown text={source.quote} />
-                          </blockquote>
-                        </div>
-                      ))}
-                    </details>
-                  </li>
-                ))}
-              </List>
-            </section>
-          );
-        })}
-      </div>
+      <>
+        {entries ? (
+          <>
+            <HandoverContent entries={entries} unchecked />
+            <details className="response-compaction-sources response-compaction-raw">
+              <summary>
+                <ChevronDown size={12} className="response-chevron" aria-hidden="true" />
+                Full model response
+              </summary>
+              <MessageMarkdown text={compactionResponseMarkdown(saved.text)} />
+            </details>
+          </>
+        ) : (
+          <MessageMarkdown text={compactionResponseMarkdown(saved.text)} />
+        )}
+        {saved.notices.map((notice, index) => (
+          <p key={index}>{notice}</p>
+        ))}
+      </>
     );
   }
+  if (saved.version === 2) return <HandoverContent entries={saved.entries} />;
   return (
     <div className="response-compaction-notes">
       {saved.entries.map((entry, index) => (

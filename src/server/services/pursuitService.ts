@@ -256,7 +256,7 @@ export class PursuitService {
     const p = this.owned(bot, id);
     if (p.currentRunId)
       throw new ApiError(409, 'Stop the current run before changing its configuration.');
-    return this.repository.update(id, this.validate(input), this.now());
+    return this.repository.update(id, this.validate(input));
   }
   controlOwned(bot: Bot, id: string, status: 'paused' | 'active' | 'completed') {
     this.owned(bot, id);

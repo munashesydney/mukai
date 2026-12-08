@@ -78,6 +78,10 @@ Local OpenAI-compatible servers can use a base URL such as `http://127.0.0.1:114
 - Unsent text drafts and their retry IDs survive refresh in device storage; accepted messages remain authoritative in SQLite.
 - Existing themes, navigation, bot search, native window controls, and the current Mukai design.
 
+## MCP
+
+Mukai exposes an owner-only MCP server at **`/mcp`** for other AI clients. It uses Streamable HTTP and the owner API token as a bearer credential. Only Mukai control tools are exposed: workspaces, bots, conversations, messages, artifacts, approvals, and stopping a response. Terminal, browser, file, computer-use, and code execution tools are not reachable through MCP. See [setup, authentication, and client examples](docs/mcp.md).
+
 ## Attachments and limits
 
 Up to **4 files per message**, **10 MB per file**. Supported images: PNG, JPEG, WebP. Enable image support only for a model that actually supports vision; text-only models reject new image attachments before saving/sending the turn. Older images are described by filename if you later switch that bot to a text-only model.
@@ -86,11 +90,11 @@ PDF, DOCX, and common UTF-8 text/code files are extracted to text for chat model
 
 Message text is limited to 16,000 characters; bot instructions to 12,000. Model output defaults to 8,192 tokens per generation and is configurable. Effective output is capped at an eighth of the configured context, then reduced further when necessary to leave input and output within a 90% working target. Output exhaustion is separate from context exhaustion: a truncated generation gets up to three consecutive continuations. There is no total run time or cumulative-token cap. A single provider generation retains a three-minute timeout and a 45-second idle timeout. Emergency ceilings allow 1,000 generations and 2,000 operations per tool family. Repeated identical requests/results trigger a warning, then a controlled pause with a final report; process polling and successful browser interactions are treated conservatively. Normal browser state changes reset repetition detection, and rotating snapshot references do not count as progress.
 
-Compaction produces a task handover organized by objective, requirements, decisions, completed/active/blocked work, next steps, relevant files, errors and important context. Related observations can be combined into one item with up to four supporting source excerpts. Source labels come from the original messages: user statements, assistant reports, tool output and older memory remain distinct. Invalid IDs or invented excerpts are rejected with bounded retries. Later compactions retain those original excerpts and the item's task section, without promoting generated notes into evidence. The prompt prioritizes unfinished work and constraints, preserves conditional approvals, and treats mutable state as last observed. Quotes verify provenance, not the interpretation or completeness of a handover. Original history remains available; older notebooks and plain-text summaries still load.
+Compaction produces a task handover organized by objective, requirements, decisions, completed/active/blocked work, next steps, relevant files, errors and important context. New handovers save the complete model response before any display parsing. Source excerpts are optional and unchecked: a quote mismatch, missing source ID, extra field or unfamiliar section cannot remove a bullet or cause a format retry. Source-role labels use matching input IDs where available, and the UI identifies excerpts as model-provided. Later compactions carry the whole handover as earlier model-written memory rather than promoting it into original evidence. The prompt prioritizes unfinished work and constraints, preserves conditional approvals, and treats mutable state as last observed. Original history remains available; older notebooks and plain-text summaries still load.
 
 Context compaction is recorded inline in response activity as “Compacting context”, then “Context compacted” (or failed/interrupted). Boundaries survive reload and appear inside the completed work disclosure. Summary requests are tool-free; empty or truncated output gets bounded retries with more output room and tighter summary instructions, and thinking is disabled for summaries on compatible endpoints (including Qwen and DeepSeek-style models). Original history and the previous usable context are preserved until the entire compaction succeeds.
 
-Expand a completed compaction to read the handover with Markdown headings, bullets and inline code. Each item's **Sources** disclosure contains its supporting excerpts and source roles. Handover allowances scale with context size up to 8,192 estimated tokens, subject to available space and the model's configured generation cap. Invalid summaries may recover to explicitly labeled source excerpts rather than a task handover.
+Expand a completed compaction to read the handover with Markdown headings, bullets and inline code. Each item's **Sources** disclosure contains its optional excerpts and source roles. **Full model response** exposes the original generated text, including additional fields. Readable output with a different structure is displayed in full. Handover allowances scale with context size up to 8,192 estimated tokens, subject to available space and the model's configured generation cap. Empty, truncated or oversized generations and provider failures retain bounded recovery; JSON shape and citation formatting do not trigger it.
 
 Recent tool groups are retained only when they fit beside the exact current request, instructions, and summary. Summary size scales down for smaller contexts. All tool families share a model-facing result limiter: parallel results share one allowance of up to 45% of configured context, reduced for required instructions and the current request. Oversized text/JSON preserves its beginning and ends with an explicit truncation notice; files and commands themselves are unchanged. Bounded serialization handles circular, deeply nested, and extremely large results. Screenshots are estimated from PNG dimensions and provider usage; images that cannot fit are explicitly omitted, with page snapshots or smaller results suggested. Binary transport also has a context-dependent 2–16 MiB shared ceiling to keep working checkpoints bounded. Historical image pixels are excluded from summary prompts while recorded observations remain available. Token counts are estimates until calibrated by provider usage, so a configured context too small for the mandatory request and tool definitions still produces a clear error.
 
@@ -181,8 +185,22 @@ Text messages then use a dedicated, persistent Mukai conversation. Switching
 workspaces resumes its conversation; `/new` creates a fresh one and `/stop`
 cancels the selected conversation’s response and queued messages. Conversations
 remain available in the desktop/browser app. Incoming attachments and group chats
-are not supported in this version. Tool approvals still happen in Mukai according to the
-workspace’s existing approval settings.
+are not supported in this version. Your bots keep their existing approval settings;
+waiting approvals and questions can be answered using their Telegram buttons.
+
+Send `/start` to get started or `/status` to see the current conversation
+and its controls. Replying to a known answer or one of your earlier requests resumes
+its original conversation. Context changes identify where subsequent messages will
+go and offer **Back to previous chat**. **Stop** buttons target their own conversation,
+including when another chat is selected. Replies whose destination is unavailable
+ask you to choose a workspace before resending. Busy conversations acknowledge queued
+requests; streaming drafts show working, thinking, and approval-waiting states.
+
+`/updates` opens an inbox with five previews per page, newest first, labeled with
+their workspace, bot, and original UTC timestamp. Use **View** to open an update,
+then **Reply**, **Mark read**, or **Dismiss**. Browsing does not mark updates read.
+Forwarding history survives button expiry and workspace access changes, preventing
+automatic repeats of previously forwarded unread notifications.
 
 The existing backend owns one long poller, a durable SQLite inbox, a separate AI
 turn queue, and a rate-limited outbound queue. It requires no webhook, public

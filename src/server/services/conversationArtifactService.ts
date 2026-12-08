@@ -6,6 +6,7 @@ import type { ConversationQuery } from '../tools/conversations/definition';
 import { executeImage } from '../tools/image/execute';
 import { ToolFeedbackError } from './toolFeedback';
 import { parseResponseReference } from '../../shared/responseReferences';
+import { UPLOAD_LIMIT } from '../../shared/ai';
 
 export type ArtifactReference = { attachmentId?: string; artifactId?: string };
 
@@ -123,7 +124,7 @@ export class ConversationArtifactService {
         budget: { remaining: 1 },
         onActivity: () => {},
         readImage: async (reference) => {
-          const source = await this.bytes(workspaceId, reference, signal);
+          const source = await this.bytes(workspaceId, reference, signal, UPLOAD_LIMIT);
           return { bytes: source.bytes, name: source.metadata.name };
         },
       },

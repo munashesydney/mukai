@@ -70,21 +70,23 @@ export class PursuitRepository {
     });
     return this.find(id)!;
   }
-  update(id: string, input: PursuitInput, now: number) {
+  update(id: string, input: PursuitInput) {
     const pursuit = this.find(id)!;
     this.database.transaction(() => {
-      const next = scheduledStatus(pursuit.status)
-        ? input.firstRunAt || new Date(now).toISOString()
-        : null;
+      // Editing configuration must never move or fire a scheduled wake. The schedule is
+      // rewritten only when an explicit future firstRunAt is supplied; null or omitted
+      // leaves next_run_at and next_run_reason untouched. next_run_instructions is
+      // run-owned working memory reported via report_pursuit (seeded from the objective
+      // on create only), so an update never derives it from the objective.
+      const reschedule = scheduledStatus(pursuit.status) && Boolean(input.firstRunAt);
       this.database.run(
-        'UPDATE pursuits SET name=?,objective=?,success_criteria=?,deadline=?,next_run_at=?,next_run_reason=?,next_run_instructions=? WHERE id=?',
+        'UPDATE pursuits SET name=?,objective=?,success_criteria=?,deadline=?,next_run_at=?,next_run_reason=? WHERE id=?',
         input.name,
         input.objective,
         input.successCriteria,
         input.deadline,
-        next,
-        next ? 'Schedule updated' : pursuit.nextRunReason,
-        input.objective,
+        reschedule ? input.firstRunAt : pursuit.nextRunAt,
+        reschedule ? 'Schedule updated' : pursuit.nextRunReason,
         id,
       );
     });

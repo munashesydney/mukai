@@ -162,7 +162,7 @@ export class TelegramActivity {
     const event = reusable
       ? this.repository.refresh(previous.id)
       : this.repository.create(connection, 'notification', id, workspaceId, botId);
-    const text = `Update: ${line(String(notification.title))}\n\n${notification.message}`;
+    const text = `Update: ${line(String(notification.title))}\nCreated ${this.createdAt(String(notification.created_at))}\n\n${notification.message}`;
     this.send(
       event,
       text,
@@ -173,6 +173,64 @@ export class TelegramActivity {
         ],
       },
       key ?? `event:${event.id}`,
+    );
+  }
+  private createdAt(value: string) {
+    const date = new Date(value);
+    return Number.isFinite(date.getTime())
+      ? date.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+      : 'at an unknown time';
+  }
+  private inbox(connection: TelegramConnection, id: string, offset = 0) {
+    const page = this.repository.notificationPage(offset);
+    const lines = [`Unread updates · ${page.total}`];
+    const rows: Button[][] = [];
+    for (const [index, notification] of page.items.entries()) {
+      const number = page.offset + index + 1;
+      const workspaceId = String(notification.workspace_id),
+        botId = String(notification.bot_id);
+      if (
+        !this.service.workspaceAllowed(connection.id, connection.ownerChatId!, workspaceId, botId)
+      )
+        continue;
+      const title = line(String(notification.title)).slice(0, 100);
+      const source = this.service.messageText('', workspaceId, botId).trim().replace(/\n/g, ' · ');
+      lines.push(
+        `\n${number}. ${title}\n${source}\n${this.createdAt(String(notification.created_at))}\n${line(String(notification.message)).slice(0, 140)}`,
+      );
+      rows.push([
+        {
+          text: `${number}. View ${title}`.slice(0, 60),
+          callback_data: this.service.actionCallback('inbox', String(notification.id)),
+        },
+      ]);
+    }
+    if (!page.total) lines.push('\nNo unread updates in your enabled workspaces.');
+    else
+      lines.push(
+        `\nShowing ${page.offset + 1}–${Math.min(page.offset + 5, page.total)} of ${page.total}. Select an update to read it and reply.`,
+      );
+    const navigation: Button[] = [];
+    if (page.offset > 0)
+      navigation.push({
+        text: 'Previous',
+        callback_data: this.service.actionCallback('page', String(Math.max(0, page.offset - 5))),
+      });
+    if (page.offset + 5 < page.total)
+      navigation.push({
+        text: 'Next',
+        callback_data: this.service.actionCallback('page', String(page.offset + 5)),
+      });
+    navigation.push({ text: 'Refresh', callback_data: this.service.actionCallback('page', '0') });
+    rows.push(navigation);
+    this.service.jobs.queue(
+      {
+        connectionId: connection.id,
+        chatId: connection.ownerChatId!,
+        text: lines.join('\n'),
+        markup: { inline_keyboard: rows },
+      },
+      id,
     );
   }
   private send(
@@ -222,6 +280,42 @@ export class TelegramActivity {
     const callback = update.callback_query;
     const message = update.message ?? callback?.message;
     if (!message) return false;
+    const data = callback?.data;
+    if (
+      data &&
+      (data.startsWith('page:') || data.startsWith('inbox:') || data.startsWith('nav:updates:'))
+    ) {
+      const page = /^page:(\d{1,8}):[A-Za-z0-9_-]{12}$/.exec(data);
+      const item = /^inbox:([A-Za-z0-9-]{1,40}):[A-Za-z0-9_-]{12}$/.exec(data);
+      if (page && this.service.validAction(data, 'page', page[1]))
+        this.inbox(connection, id, Number(page[1]));
+      else if (this.service.validAction(data, 'nav', 'updates')) this.inbox(connection, id);
+      else if (item && this.service.validAction(data, 'inbox', item[1])) {
+        const notification = this.repository.notification(item[1]);
+        if (
+          notification &&
+          !notification.read_at &&
+          !notification.dismissed_at &&
+          this.service.workspaceAllowed(
+            connection.id,
+            message.chat.id,
+            String(notification.workspace_id),
+            String(notification.bot_id),
+          )
+        )
+          this.postNotification(connection, item[1], `${id}:view`);
+        else this.inbox(connection, id);
+      } else
+        this.service.jobs.queue(
+          {
+            connectionId: connection.id,
+            chatId: message.chat.id,
+            text: 'This menu expired. Send /updates to open your inbox again.',
+          },
+          id,
+        );
+      return true;
+    }
     if (callback?.data?.startsWith('t:')) {
       const match =
         /^t:([A-Za-z0-9_-]{24}):(yes|no|reason|answer|o\d{1,2}|read|dismiss|continue)$/.exec(
@@ -274,10 +368,8 @@ export class TelegramActivity {
         if (++count >= 30) break;
       }
     } else {
-      for (const row of this.repository.notifications(connection, false)) {
-        this.postNotification(connection, String(row.id), `${id}:${row.id}`);
-        count++;
-      }
+      this.inbox(connection, id);
+      return true;
     }
     if (!count)
       this.service.jobs.queue(
@@ -396,6 +488,7 @@ export class TelegramActivity {
             );
           if (action.value && this.service.jobs.jobs('queued').length >= 20)
             throw new ApiError(409, 'Your message queue is full. Please try again shortly.');
+          const previous = this.service.sessions.current(connection.id, connection.ownerChatId);
           const conversation = this.notifications.continue(event.workspaceId, event.sourceId);
           const session = this.service.sessions.selectNotification(
             connection.id,
@@ -408,12 +501,8 @@ export class TelegramActivity {
           this.notifications.mark(event.workspaceId, event.sourceId, 'read');
           if (action.value) {
             this.service.jobs.enqueue(session, action.value, action.sourceMessageId!, action.id);
-          } else
-            this.result(
-              event,
-              'This update’s conversation is ready. Send your message to continue with the bot.',
-              `${action.id}:result`,
-            );
+          }
+          this.service.announce(session, `${action.id}:context`, previous);
           this.repository.markContinued(event.id);
         } else throw new ApiError(400, 'This action is not available for this update.');
         if (event.kind === 'approval' || action.action === 'dismiss')

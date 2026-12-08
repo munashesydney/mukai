@@ -68,6 +68,14 @@ export class TelegramEventRepository {
       Date.now(),
       Date.now() + 7 * 86400000,
     );
+    if (kind === 'notification')
+      this.database.run(
+        `INSERT OR IGNORE INTO telegram_notification_history(connection_id,authorization_id,notification_id)
+         VALUES(?,?,?)`,
+        connection.id,
+        connection.authorizationId,
+        sourceId,
+      );
     return this.find(id)!;
   }
   events(connection: TelegramConnection) {
@@ -157,7 +165,7 @@ export class TelegramEventRepository {
     return this.database.all(
       `SELECT n.* FROM bot_notifications n JOIN telegram_access a ON a.workspace_id=n.workspace_id
       WHERE n.dismissed_at IS NULL AND n.read_at IS NULL AND (?=0 OR NOT EXISTS(
-        SELECT 1 FROM telegram_events e WHERE e.connection_id=? AND e.authorization_id=? AND e.kind='notification' AND e.source_id=n.id))
+        SELECT 1 FROM telegram_notification_history h WHERE h.connection_id=? AND h.authorization_id=? AND h.notification_id=n.id))
       ORDER BY n.created_at,n.rowid LIMIT 30`,
       Number(onlyNew),
       connection.id,
@@ -169,6 +177,21 @@ export class TelegramEventRepository {
       "SELECT id,telegram_message_id FROM telegram_outbox WHERE event_id=? AND state='sent' AND markup_json IS NOT NULL AND edit_message_id IS NULL",
       eventId,
     );
+  }
+  notificationPage(offset = 0, limit = 5) {
+    const where = `FROM bot_notifications n JOIN telegram_access a ON a.workspace_id=n.workspace_id
+      WHERE n.dismissed_at IS NULL AND n.read_at IS NULL`;
+    const total = Number(this.database.get(`SELECT COUNT(*) AS n ${where}`)?.n ?? 0);
+    const start = Math.min(offset, Math.max(0, Math.floor((total - 1) / limit) * limit));
+    return {
+      total,
+      offset: start,
+      items: this.database.all(
+        `SELECT n.* ${where} ORDER BY n.created_at DESC,n.rowid DESC LIMIT ? OFFSET ?`,
+        limit,
+        start,
+      ),
+    };
   }
   prune() {
     this.database.run('DELETE FROM telegram_events WHERE expires_at<?', Date.now() - 7 * 86400000);

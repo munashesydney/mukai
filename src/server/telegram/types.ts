@@ -73,4 +73,5 @@ export interface TelegramDelivery {
   editMessageId?: number;
   priority?: number;
   media?: TelegramMediaReference;
+  contextId?: string;
 }

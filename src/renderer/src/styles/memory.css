@@ -773,3 +773,159 @@
     flex-direction: column;
   }
 }
+
+/* Pinned notes inspector: per-bot standing system-prompt entries. */
+.pinned-add {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: var(--surface);
+}
+.pinned-add label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.pinned-add select,
+.pinned-add textarea,
+.pinned-note-edit select,
+.pinned-note-edit textarea {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 13px;
+  font-family: inherit;
+}
+.pinned-add textarea,
+.pinned-note-edit textarea {
+  resize: vertical;
+  min-height: 56px;
+  line-height: 1.6;
+}
+.pinned-add-content {
+  flex: 1;
+  min-width: 220px;
+}
+.pinned-add-content textarea {
+  width: 100%;
+}
+.pinned-add-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.pinned-bot {
+  margin-top: 16px;
+}
+.pinned-kind {
+  display: inline-block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+.pinned-note strong {
+  overflow-wrap: anywhere;
+}
+.pinned-note-actions {
+  gap: 4px;
+}
+.pinned-note-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.pinned-note-edit .pinned-note-actions {
+  justify-content: flex-end;
+}
+.pinned-empty {
+  padding: 22px;
+}
+
+/* Pinned notes management page (Tools → Pinned notes). */
+.pinned-notes-page .skill-heading h1 {
+  margin: 0;
+  color: var(--theme-text);
+}
+.pinned-notes-page .memory-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.pinned-notes-page .memory-section-heading h4 {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pinned-notes-page .memory-section-heading h4 svg {
+  color: var(--text-secondary);
+}
+.pinned-notes-page .memory-record-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 12px;
+}
+.pinned-notes-page .memory-record-row > div:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.pinned-notes-page .memory-record-row strong {
+  font-size: 13px;
+  line-height: 1.6;
+  font-weight: 500;
+}
+.pinned-notes-page .memory-record-row small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+.pinned-notes-page .memory-record-row:last-child {
+  border-bottom: 0;
+}
+@media (max-width: 640px) {
+  .pinned-notes-page .memory-record-row {
+    flex-wrap: wrap;
+  }
+  .pinned-notes-page .memory-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+/* Keep the search beside the "Pinned notes" label; the count stays right. */
+.pinned-notes-page .tools-filter > label {
+  margin-right: auto;
+}
+/* Bot filter tabs: the conversation-tabs bar without chat-header padding. */
+.pinned-notes-page .conversation-tabs {
+  padding: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pinned-note-sheet textarea {
+  min-height: 140px;
+}

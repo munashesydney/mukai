@@ -526,6 +526,58 @@ export const migrations = [
      summary_json TEXT NOT NULL,
      detail_json TEXT NOT NULL);
    CREATE INDEX chat_trajectory_message ON chat_trajectory(message_id,id);`,
+  `CREATE TABLE chat_job_media (
+     message_id TEXT NOT NULL REFERENCES chat_jobs(message_id) ON DELETE CASCADE,
+     hash TEXT NOT NULL,
+     bytes BLOB NOT NULL,
+     PRIMARY KEY(message_id,hash));`,
+  // Forwarding history must outlive expiring buttons and workspace access changes.
+  `CREATE TABLE telegram_notification_history (
+     connection_id TEXT NOT NULL REFERENCES telegram_connections(id) ON DELETE CASCADE,
+     authorization_id TEXT NOT NULL,
+     notification_id TEXT NOT NULL REFERENCES bot_notifications(id) ON DELETE CASCADE,
+     PRIMARY KEY(connection_id,authorization_id,notification_id));
+   INSERT OR IGNORE INTO telegram_notification_history(connection_id,authorization_id,notification_id)
+     SELECT e.connection_id,e.authorization_id,n.id FROM telegram_events e
+     JOIN bot_notifications n ON n.id=e.source_id WHERE e.kind='notification';`,
+  `CREATE TABLE telegram_contexts (
+     id TEXT PRIMARY KEY,
+     connection_id TEXT NOT NULL REFERENCES telegram_connections(id) ON DELETE CASCADE,
+     authorization_id TEXT NOT NULL, chat_id INTEGER NOT NULL,
+     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+     bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+     notification_id TEXT REFERENCES bot_notifications(id) ON DELETE CASCADE);
+   CREATE INDEX telegram_context_conversation ON telegram_contexts(connection_id,authorization_id,chat_id,conversation_id);
+   CREATE TABLE telegram_message_contexts (
+     context_id TEXT NOT NULL REFERENCES telegram_contexts(id) ON DELETE CASCADE,
+     telegram_message_id INTEGER NOT NULL, PRIMARY KEY(context_id,telegram_message_id));
+   ALTER TABLE telegram_outbox ADD COLUMN context_id TEXT REFERENCES telegram_contexts(id) ON DELETE SET NULL;
+   INSERT INTO telegram_contexts(id,connection_id,authorization_id,chat_id,workspace_id,bot_id,conversation_id,notification_id)
+     SELECT lower(hex(randomblob(12))),j.connection_id,c.authorization_id,j.chat_id,j.workspace_id,j.bot_id,j.conversation_id,j.notification_id
+     FROM telegram_chat_jobs j JOIN telegram_connections c ON c.id=j.connection_id
+     GROUP BY j.connection_id,j.chat_id,j.workspace_id,j.bot_id,j.conversation_id,j.notification_id;
+   UPDATE telegram_outbox SET context_id=(
+     SELECT t.id FROM telegram_chat_jobs j JOIN telegram_contexts t ON t.connection_id=j.connection_id
+       AND t.chat_id=j.chat_id AND t.conversation_id=j.conversation_id AND t.notification_id IS j.notification_id
+     WHERE j.connection_id=telegram_outbox.connection_id AND j.chat_id=telegram_outbox.chat_id
+       AND instr(telegram_outbox.id,j.id||':')=1 LIMIT 1)
+     WHERE event_id IS NULL AND edit_message_id IS NULL;
+   INSERT OR IGNORE INTO telegram_message_contexts(context_id,telegram_message_id)
+     SELECT context_id,telegram_message_id FROM telegram_outbox
+     WHERE context_id IS NOT NULL AND state='sent' AND telegram_message_id IS NOT NULL;`,
+  // Per-bot standing notes injected into the system prompt. The 5-per-bot cap
+  // and length bound are structural prompt-budget rules, enforced by CHECKs.
+  `CREATE TABLE pinned_notes (
+     id TEXT PRIMARY KEY,
+     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+     bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL DEFAULT 'note' CHECK(kind IN ('preference','fact','lesson','note')),
+     content TEXT NOT NULL CHECK(length(content) BETWEEN 1 AND 500),
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL);
+   CREATE INDEX pinned_notes_bot ON pinned_notes(bot_id,created_at);
+   CREATE INDEX pinned_notes_workspace ON pinned_notes(workspace_id,bot_id);`,
 ];
 
 // SQLite table rebuilds must disable FK actions before BEGIN, then validate before COMMIT.

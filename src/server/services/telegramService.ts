@@ -22,6 +22,7 @@ import {
   updateSchema,
   type TelegramDelivery,
   type TelegramJob,
+  type TelegramMarkup,
   type TelegramUpdate,
 } from '../telegram/types';
 import { parseCommand, splitTelegramText } from '../telegram/commands';
@@ -453,6 +454,102 @@ export class TelegramService {
   jobAllowed(job: TelegramJob) {
     return this.jobs.runnable(job.id) && this.sessionAllowed(job);
   }
+  actionCallback(action: string, value = '') {
+    const connection = this.connection();
+    const payload = `${action}:${value}`;
+    const signature = createHmac('sha256', this.key)
+      .update(
+        `${connection?.id}:${connection?.authorizationId}:${connection?.ownerChatId}:${payload}`,
+      )
+      .digest('base64url')
+      .slice(0, 12);
+    return `${payload}:${signature}`;
+  }
+  validAction(data: string, action: string, value = '') {
+    return data === this.actionCallback(action, value);
+  }
+  navigation(session?: TelegramSession, previous?: TelegramSession): TelegramMarkup {
+    const rows: { text: string; callback_data: string }[][] = [];
+    if (
+      previous &&
+      this.sessionAllowed(previous) &&
+      previous.conversationId !== session?.conversationId
+    ) {
+      const context = this.jobs.contexts.remember(previous);
+      rows.push([{ text: 'Back to previous chat', callback_data: `x:${context.id}:resume` }]);
+    }
+    if (session) {
+      const context = this.jobs.contexts.remember(session);
+      rows.push([
+        { text: 'New conversation', callback_data: `x:${context.id}:new` },
+        { text: 'Stop', callback_data: `x:${context.id}:stop` },
+      ]);
+    }
+    rows.push([
+      { text: 'Switch workspace', callback_data: this.actionCallback('nav', 'workspaces') },
+      { text: 'Updates', callback_data: this.actionCallback('nav', 'updates') },
+    ]);
+    return { inline_keyboard: rows };
+  }
+  announce(session: TelegramSession, id: string, previous?: TelegramSession, text?: string) {
+    const conversation = this.conversations.require(session.conversationId);
+    const bot = this.bots.require(session.botId);
+    const workspace = this.workspaces.require(session.workspaceId);
+    this.jobs.queue(
+      {
+        connectionId: session.connectionId,
+        chatId: session.chatId,
+        workspaceId: session.workspaceId,
+        botId: session.botId,
+        workspaceEvent: !!session.notificationId,
+        contextId: this.jobs.contexts.remember(session).id,
+        text:
+          text ??
+          `Now chatting with ${bot.name} in ${workspace.name}.\nConversation: ${conversation.name}\n\nYour next messages will go here.`,
+        markup: this.navigation(session, previous),
+      },
+      id,
+    );
+  }
+  private contextAllowed(session: TelegramSession) {
+    if (!this.sessionAllowed(session)) return false;
+    try {
+      const conversation = this.conversations.require(session.conversationId);
+      return (
+        conversation.kind === 'private' &&
+        conversation.workspaceId === session.workspaceId &&
+        conversation.ownerBotId === session.botId &&
+        conversation.botIds.includes(session.botId)
+      );
+    } catch {
+      return false;
+    }
+  }
+  private workspaceMenu(connection: TelegramConnection, id: string) {
+    const choices = this.status().workspaces.filter(
+      (workspace) => workspace.enabled && this.resolvedBot(workspace.id),
+    );
+    this.jobs.queue(
+      {
+        connectionId: connection.id,
+        chatId: connection.ownerChatId!,
+        text: choices.length
+          ? 'Choose a workspace. Your existing conversation will resume.'
+          : 'No workspaces are enabled yet. Open Telegram in Mukai to choose which workspaces this account can access.',
+        markup: choices.length
+          ? {
+              inline_keyboard: choices.map((workspace) => [
+                {
+                  text: workspace.name.slice(0, 64),
+                  callback_data: this.callback(connection, workspace.id),
+                },
+              ]),
+            }
+          : undefined,
+      },
+      id,
+    );
+  }
   private callback(connection: TelegramConnection, workspaceId: string) {
     const bot = this.resolvedBot(workspaceId);
     const signature = createHmac('sha256', this.key)
@@ -482,10 +579,66 @@ export class TelegramService {
           workspaceId,
           botId,
           workspaceEvent: !!context?.notificationId,
+          contextId: context ? this.jobs.contexts.remember(context).id : undefined,
         },
         id,
       );
     if (this.activity?.handle(connection, update, id)) return;
+    if (update.callback_query?.data?.startsWith('nav:')) {
+      const data = update.callback_query.data;
+      if (this.validAction(data, 'nav', 'workspaces')) this.workspaceMenu(connection, id);
+      else reply('This menu expired. Send /start for fresh controls.');
+      return;
+    }
+    if (update.callback_query?.data?.startsWith('x:')) {
+      const match = /^x:([A-Za-z0-9_-]{24}):(resume|new|stop)$/.exec(update.callback_query.data);
+      const target =
+        match &&
+        this.jobs.contexts.find(connectionId, connection.authorizationId, chatId, match[1]);
+      if (!target || !this.contextAllowed(target)) {
+        reply('This conversation is no longer available. Send /workspaces to choose another.');
+        return;
+      }
+      if (match![2] === 'stop') {
+        this.jobs.cancelConversation(target.conversationId);
+        this.chats.stopConversation(target.conversationId);
+        this.jobs.queue(
+          {
+            connectionId,
+            chatId,
+            workspaceId: target.workspaceId,
+            botId: target.botId,
+            workspaceEvent: !!target.notificationId,
+            contextId: target.id,
+            text: 'Stopped this conversation’s response and cleared its queued messages.',
+          },
+          id,
+        );
+        return;
+      }
+      let session: TelegramSession;
+      if (match![2] === 'new') {
+        this.jobs.cancelConversation(target.conversationId);
+        this.chats.stopConversation(target.conversationId);
+        session = this.sessions.select(
+          connectionId,
+          chatId,
+          target.workspaceId,
+          target.botId,
+          true,
+          target.notificationId,
+        );
+      } else session = this.sessions.resume(target);
+      this.announce(
+        session,
+        id,
+        context,
+        match![2] === 'new'
+          ? 'A fresh conversation is ready. What would you like to work on?'
+          : undefined,
+      );
+      return;
+    }
     if (update.callback_query) {
       const data = update.callback_query.data ?? '',
         match = /^w:(.{1,40}):([A-Za-z0-9_-]{12})$/.exec(data);
@@ -497,39 +650,26 @@ export class TelegramService {
         return;
       }
       const session = this.sessions.select(connectionId, chatId, match[1], bot.id);
-      reply(
-        `You’re chatting with ${bot.name} in ${this.workspaces.require(session.workspaceId).name}. Send a message, or use /new for a fresh conversation.`,
-        session.workspaceId,
-        session.botId,
-      );
+      this.announce(session, id, context);
       return;
     }
     const text = message.text?.trim() ?? '';
     const command = parseCommand(text, connection.bot.username);
     if (command === 'workspaces') {
-      const choices = this.status().workspaces.filter(
-        (workspace) => workspace.enabled && this.resolvedBot(workspace.id),
-      );
-      this.jobs.queue(
-        {
-          connectionId,
-          chatId,
-          text: choices.length
-            ? 'Choose a workspace to start chatting.'
-            : 'No workspaces are enabled yet. Open Telegram in Mukai to choose which workspaces this account can access.',
-          markup: choices.length
-            ? {
-                inline_keyboard: choices.map((workspace) => [
-                  {
-                    text: workspace.name.slice(0, 64),
-                    callback_data: this.callback(connection, workspace.id),
-                  },
-                ]),
-              }
+      this.workspaceMenu(connection, id);
+      return;
+    }
+    if (command === 'start' || command === 'help' || command === 'status') {
+      if (!context) this.workspaceMenu(connection, id);
+      else
+        this.announce(
+          context,
+          id,
+          undefined,
+          command === 'help'
+            ? 'Send a message to work with this bot. Reply to an earlier answer to resume its conversation.\n\n/workspaces · Switch workspace\n/new · Start fresh\n/stop · Stop this conversation\n/approvals · Waiting approvals and questions\n/updates · Browse unread updates\n/status · Current conversation'
             : undefined,
-        },
-        id,
-      );
+        );
       return;
     }
     const session = this.sessions.current(connectionId, chatId);
@@ -545,7 +685,7 @@ export class TelegramService {
           reply('Workspace access changed. Send /workspaces to choose again.');
           return;
         }
-        this.sessions.select(
+        const fresh = this.sessions.select(
           connectionId,
           chatId,
           session.workspaceId,
@@ -553,26 +693,55 @@ export class TelegramService {
           true,
           session.notificationId,
         );
+        this.announce(
+          fresh,
+          id,
+          context,
+          'A fresh conversation is ready. What would you like to work on?',
+        );
+        return;
       }
-      reply(
-        command === 'new'
-          ? 'A fresh conversation is ready. What would you like to work on?'
-          : 'Stopped the current response and cleared queued messages in this conversation.',
-      );
+      reply('Stopped the current response and cleared queued messages in this conversation.');
       return;
     }
     if (command) {
-      reply(
-        'Send /workspaces to choose a workspace, then write a message. Use /new for a fresh conversation or /stop to stop a response. Approvals, questions, and bot updates from enabled workspaces arrive here. Use their buttons or reply to a question. /approvals shows waiting requests; /updates shows unread updates.',
+      this.jobs.queue(
+        {
+          connectionId,
+          chatId,
+          text: 'I don’t recognize that command. Use the buttons below, or send /help for the available commands.',
+          markup: this.navigation(context),
+        },
+        id,
       );
       return;
     }
     if (!text) {
-      reply('Telegram v1 supports text messages. Please type what you’d like Mukai to work on.');
+      reply('I can receive text here. Please describe what you’d like me to work on.');
       return;
     }
-    if (!session || !this.sessionAllowed(session)) {
-      reply('Send /workspaces and choose an enabled workspace first.');
+    let destination = session;
+    const replyId = message.reply_to_message?.message_id;
+    if (replyId) {
+      const target = this.jobs.contexts.reply(
+        connectionId,
+        connection.authorizationId,
+        chatId,
+        replyId,
+      );
+      if (!target || !this.contextAllowed(target)) {
+        reply(
+          'I can’t identify an available conversation for that reply. Choose a workspace below, then send your message again.',
+        );
+        this.workspaceMenu(connection, `${id}:workspaces`);
+        return;
+      }
+      destination = this.sessions.resume(target);
+      if (destination.conversationId !== context?.conversationId)
+        this.announce(destination, `${id}:context`, context);
+    }
+    if (!destination || !this.sessionAllowed(destination)) {
+      this.workspaceMenu(connection, id);
       return;
     }
     if (this.jobs.jobs('queued').length >= 20) {
@@ -581,7 +750,27 @@ export class TelegramService {
       );
       return;
     }
-    this.jobs.enqueue(session, text, message.message_id, id);
+    const ahead = [...this.jobs.jobs('queued'), ...this.jobs.jobs('running')].filter(
+      (job) => job.conversationId === destination.conversationId,
+    ).length;
+    this.jobs.enqueue(destination, text, message.message_id, id);
+    if (ahead || this.chats.suspended(destination.conversationId))
+      this.jobs.queue(
+        {
+          connectionId,
+          chatId,
+          workspaceId: destination.workspaceId,
+          botId: destination.botId,
+          workspaceEvent: !!destination.notificationId,
+          contextId: this.jobs.contexts.remember(destination).id,
+          replyTo: message.message_id,
+          text: this.chats.suspended(destination.conversationId)
+            ? 'Queued. This conversation is waiting to continue. Use /approvals to check for pending approvals or questions.'
+            : `Queued behind ${ahead} earlier request${ahead === 1 ? '' : 's'} in this conversation.`,
+          markup: this.navigation(destination),
+        },
+        `${id}:queued`,
+      );
   }
   finish(job: TelegramJob, message?: ChatMessage) {
     if (!this.jobAllowed(job)) return;

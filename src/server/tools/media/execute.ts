@@ -1,12 +1,13 @@
 import { open } from 'node:fs/promises';
 import { extname, isAbsolute, resolve } from 'node:path';
 import { tool, type ToolSet } from 'ai';
-import { executeImage, type ImageSource } from '../image/execute';
+import { executeImage, type ImageSource, type ImagePathSource } from '../image/execute';
 import { executeRuntime, type RuntimeToolContext } from '../runtimeContext';
 import { mediaAttachment } from '../../services/mediaAttachment';
 import { resultPreview } from '../../services/toolResultPolicy';
 import { artifactHref, attachmentHref } from '../../../shared/responseReferences';
 import { mediaDefinition, type MediaInput } from './definition';
+import { UPLOAD_LIMIT, UPLOAD_LIMIT_MB } from '../../../shared/ai';
 
 export type MediaContext = RuntimeToolContext & {
   folder: string | null;
@@ -15,8 +16,9 @@ export type MediaContext = RuntimeToolContext & {
   supportsVideo?: boolean;
   readImage?: ImageSource;
   readMedia?: ImageSource;
+  readMediaPath?: ImagePathSource;
 };
-const LIMIT = 10 * 1024 * 1024;
+const LIMIT = UPLOAD_LIMIT;
 
 async function source(input: MediaInput, context: MediaContext) {
   if (input.attachmentId || input.artifactId) {
@@ -24,10 +26,16 @@ async function source(input: MediaInput, context: MediaContext) {
     if (!read) throw new Error('Saved media references are unavailable in this context.');
     const value = await read(input);
     if (!value.bytes.length || value.bytes.length > LIMIT)
-      throw new Error('The media file is empty or exceeds the 10 MiB limit.');
+      throw new Error(`The media file is empty or exceeds the ${UPLOAD_LIMIT_MB} MiB limit.`);
     return value;
   }
   if (!input.path || input.path.includes('\0')) throw new Error('The media path is invalid.');
+  if (context.readMediaPath) {
+    const value = await context.readMediaPath(input.path);
+    if (!value.bytes.length || value.bytes.length > LIMIT)
+      throw new Error(`The media file is empty or exceeds the ${UPLOAD_LIMIT_MB} MiB limit.`);
+    return { ...value, path: input.path };
+  }
   if (!isAbsolute(input.path) && !context.folder)
     throw new Error(
       'A relative media path cannot be resolved because this workspace has no folder.',
@@ -38,7 +46,9 @@ async function source(input: MediaInput, context: MediaContext) {
     file = await open(path, 'r');
     const stat = await file.stat();
     if (!stat.isFile() || !stat.size || stat.size > LIMIT)
-      throw new Error('The source is not a regular media file between 1 byte and 10 MiB.');
+      throw new Error(
+        `The source is not a regular media file between 1 byte and ${UPLOAD_LIMIT_MB} MiB.`,
+      );
     const buffer = Buffer.alloc(Math.min(stat.size + 1, LIMIT + 1));
     let length = 0;
     while (length < buffer.length) {
@@ -48,7 +58,9 @@ async function source(input: MediaInput, context: MediaContext) {
       length += chunk.bytesRead;
     }
     if (length > stat.size || length > LIMIT)
-      throw new Error('The media file grew while reading or exceeds the 10 MiB limit.');
+      throw new Error(
+        `The media file grew while reading or exceeds the ${UPLOAD_LIMIT_MB} MiB limit.`,
+      );
     return { bytes: buffer.subarray(0, length), name: path, path };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -69,6 +81,7 @@ export async function executeMedia(input: MediaInput, context: MediaContext, cal
       {
         ...context,
         readImage: context.readMedia || context.readImage,
+        readImagePath: context.readMediaPath,
         onActivity: (activity) =>
           context.onActivity({ ...activity, tool: 'media', action: input.action }),
       },

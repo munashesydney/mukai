@@ -37,6 +37,18 @@ const history = (): ModelMessage[] => [
   ...pair('third'),
 ];
 describe('working context', () => {
+  it('does not infer media tokens from compression size and calibrates against provider usage', () => {
+    const video = (data: string): ModelMessage[] => [
+      { role: 'user', content: [{ type: 'file', data, mediaType: 'video/mp4' }] },
+    ];
+    const small = video('AAAA');
+    const large = video('A'.repeat(36 * 1024 * 1024));
+    expect(estimateTokens(large)).toBe(estimateTokens(small));
+    const manager = new ContextManager(256000, 40000, 100, async () => 'saved');
+    expect(manager.estimate(large)).toBeLessThan(20000);
+    manager.calibrate(large, 42000);
+    expect(manager.estimate(large)).toBe(42000);
+  });
   it('omits audio/video bytes from compaction prompts without losing the current request', async () => {
     const summarize = vi.fn(
       async () => 'Earlier recordings were attached; no transcript was provided.',

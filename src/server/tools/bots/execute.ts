@@ -94,6 +94,8 @@ export async function executeBotManagement(
         input.message,
         input.replyTo,
       );
+      activity.path = result.target.botName;
+      activity.coworker = result.target;
     } else if (input.action === 'get_last_message') {
       if (!input.botId || !input.conversationId)
         throw new Error('get_last_message requires botId and conversationId.');
@@ -128,10 +130,7 @@ export async function executeBotManagement(
     context.onActivity({
       ...activity,
       status: 'complete',
-      summary:
-        input.action === 'steer'
-          ? 'Coworker message queued for the active run.'
-          : 'Bot operation completed.',
+      summary: input.action === 'steer' ? input.message! : 'Bot operation completed.',
     });
     if (input.action === 'create' || input.action === 'update' || input.action === 'get')
       result = context.management.describe(result as Bot);

@@ -47,6 +47,11 @@ import { browserDefinition } from '../tools/browser/definition';
 import type { CapabilityService } from '../capabilities/service';
 import { registrationInput } from '../capabilities/service';
 import { memorySettingsSchema, type MemoryService } from '../services/memoryService';
+import {
+  pinnedNoteCreateSchema,
+  pinnedNotePatchSchema,
+  type PinnedNoteService,
+} from '../services/pinnedNoteService';
 import { MEMORY_BACKUP_MAX_BYTES } from '../../shared/memory';
 import type { FailureService } from '../services/failureService';
 import type { NotificationService } from '../services/notificationService';
@@ -58,6 +63,7 @@ import type { TelegramService } from '../services/telegramService';
 import { telegramRoutes } from './telegramRoutes';
 import type { UpdateController } from '../../shared/updates';
 import type { PushService } from '../services/pushService';
+import type { McpHandler } from '../mcp/server';
 
 const followupText = z.string().trim().max(16000);
 const followupAttachments = z
@@ -105,6 +111,7 @@ function uploadName(request: IncomingMessage) {
 
 export function createRoutes({
   updates,
+  mcp,
   telegram,
   settings,
   browserMode = false,
@@ -132,8 +139,10 @@ export function createRoutes({
   capabilities,
   memory,
   skills,
+  pinnedNotes,
 }: {
   updates?: UpdateController;
+  mcp: McpHandler;
   telegram: TelegramService;
   settings: SettingsService;
   browserMode?: boolean;
@@ -161,13 +170,17 @@ export function createRoutes({
   capabilities: CapabilityService;
   memory: MemoryService;
   skills: SkillService;
+  pinnedNotes: PinnedNoteService;
 }) {
   return async (request: IncomingMessage, response: ServerResponse) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    // Custom ingress applies its own host/auth policy; management APIs retain local auth.
-    if (new URL(request.url || '/', 'http://localhost').pathname.startsWith('/custom/')) {
+    // Custom ingress applies its own host/auth policy; MCP authenticates with the
+    // owner bearer token and never consumes the loopback browser session.
+    const ingress = new URL(request.url || '/', 'http://localhost').pathname;
+    if (ingress === '/mcp') return mcp(request, response);
+    if (ingress.startsWith('/custom/')) {
       return capabilities.dispatch(request, response, token);
     }
     const origin = request.headers.origin;
@@ -484,6 +497,28 @@ export function createRoutes({
       }
       const workspaceId = url.searchParams.get('workspaceId') || 'default';
       workspaces.require(workspaceId);
+      // Per-bot standing notes for system prompts. Independent of the memory
+      // engine, so this branch runs even when workspace memory is disabled.
+      if (id === 'pinned') {
+        const owner = { kind: 'owner' as const, workspaceId };
+        if (!action && method === 'GET')
+          return send(response, { notes: pinnedNotes.list(workspaceId) });
+        if (!action && method === 'POST')
+          return send(
+            response,
+            pinnedNotes.add(owner, pinnedNoteCreateSchema.parse(await jsonBody(request))),
+          );
+        if (action && method === 'PUT')
+          return send(
+            response,
+            pinnedNotes.update(owner, action, pinnedNotePatchSchema.parse(await jsonBody(request))),
+          );
+        if (action && method === 'DELETE') {
+          pinnedNotes.remove(owner, action);
+          return send(response, { removed: true });
+        }
+        throw new ApiError(405, 'Method not allowed');
+      }
       const asOf = url.searchParams.get('asOf') || undefined;
       if (asOf) z.string().datetime({ offset: true }).parse(asOf);
       // Maintenance: fold duplicate claims written before the write path compared overlapping

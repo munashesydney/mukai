@@ -79,6 +79,7 @@ const reserved = new Set([
   'register_custom_job',
   'skills',
   'memory',
+  'pinned_notes',
   'ask',
   'confirm_custom_tool',
 ]);

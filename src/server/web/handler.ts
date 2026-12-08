@@ -38,7 +38,8 @@ export function createWebHandler(
   void root.catch(() => {});
   return async (request: IncomingMessage, response: ServerResponse) => {
     const url = new URL(request.url || '/', 'http://localhost');
-    if (url.pathname.startsWith('/custom/')) return route(request, response);
+    if (url.pathname.startsWith('/custom/') || url.pathname === '/mcp')
+      return route(request, response);
     // Native clients keep their bearer credential; browser cookies never
     // authorize a file/null/dev origin. Preflights carry no bearer credential.
     const nativeAuthenticated =

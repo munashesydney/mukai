@@ -219,13 +219,14 @@ export class GuestDispatcher implements Computer {
         return result;
       }
       case 'download': {
-        const { path, maxBytes, offset, length, version } = z
+        const { path, maxBytes, offset, length, version, allowAbsolute } = z
           .object({
             path: z.string().min(1).max(4000),
             maxBytes: z.number().int().min(1).max(ARTIFACT_DOWNLOAD_LIMIT).optional(),
             offset: z.number().int().min(0).max(ARTIFACT_DOWNLOAD_LIMIT).optional(),
             length: z.number().int().min(1).max(ARTIFACT_CHUNK_BYTES).optional(),
             version: z.string().max(200).optional(),
+            allowAbsolute: z.boolean().optional(),
           })
           .refine(
             (value) => (value.offset === undefined) === (value.length === undefined),
@@ -241,6 +242,7 @@ export class GuestDispatcher implements Computer {
           maxBytes,
           signal,
           offset !== undefined && length !== undefined ? { offset, length, version } : undefined,
+          allowAbsolute,
         );
         return { ...file, bytes: file.bytes.toString('base64') };
       }
