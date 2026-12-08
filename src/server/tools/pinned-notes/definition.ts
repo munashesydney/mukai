@@ -8,8 +8,7 @@ import {
 export const pinnedNotesDefinition = {
   name: 'pinned_notes',
   title: 'Pinned Notes',
-  summary:
-    'Curate up to five standing notes that stay in your system prompt for every future run.',
+  summary: 'Curate up to five standing notes that stay in your system prompt for every future run.',
   actions: ['list', 'add', 'update', 'remove'],
   description:
     'Pinned notes are your standing knowledge: up to ' +
@@ -35,12 +34,7 @@ export const pinnedNotesDefinition = {
     ' chars) always in your system prompt. list: notes with IDs. add: content, optional kind/botId (main bot). update/remove: noteId.',
   inputSchema: z.object({
     action: z.enum(['list', 'add', 'update', 'remove']),
-    content: z
-      .string()
-      .trim()
-      .min(1)
-      .max(PINNED_NOTE_MAX_CHARS)
-      .optional(),
+    content: z.string().trim().min(1).max(PINNED_NOTE_MAX_CHARS).optional(),
     kind: z.enum(pinnedNoteKinds).optional(),
     noteId: z.string().trim().min(1).max(80).optional(),
     botId: z.string().trim().min(1).max(80).optional(),

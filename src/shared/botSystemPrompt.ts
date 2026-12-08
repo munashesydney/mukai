@@ -118,7 +118,7 @@ export function buildBotSystemPrompt(input: {
                   `- [${note.kind}] ${note.content} (updated ${note.updatedAt.slice(0, 10)})`,
               )
               .join('\n'),
-          ]
+        ]
       : []),
     input.bot.isMain
       ? mukaiMainBotInstructions

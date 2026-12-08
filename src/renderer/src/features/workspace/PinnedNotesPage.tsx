@@ -69,9 +69,7 @@ export function PinnedNotesPage({ workspaceId }: { workspaceId: string }) {
   const activeTab = tab === 'all' || bots.some((bot) => bot.id === tab) ? tab : 'all';
   const tabs: Array<[string, string]> = [
     ['all', 'All'],
-    ...bots.map(
-      (bot): [string, string] => [bot.id, `${bot.name} (${notesFor(bot.id).length})`],
-    ),
+    ...bots.map((bot): [string, string] => [bot.id, `${bot.name} (${notesFor(bot.id).length})`]),
   ];
   const groups = useMemo(
     () =>
@@ -109,8 +107,7 @@ export function PinnedNotesPage({ workspaceId }: { workspaceId: string }) {
   }
 
   const openCreate = () => {
-    const preferred =
-      bots.find((bot) => notesFor(bot.id).length < PINNED_NOTE_LIMIT) || bots[0];
+    const preferred = bots.find((bot) => notesFor(bot.id).length < PINNED_NOTE_LIMIT) || bots[0];
     setError('');
     setNotice('');
     setEditor({ mode: 'create', botId: preferred?.id || '', kind: 'note', content: '' });
@@ -149,7 +146,11 @@ export function PinnedNotesPage({ workspaceId }: { workspaceId: string }) {
             <Plus size={15} />
             New note
           </button>
-          <IconButton label="Refresh pinned notes" disabled={busy} onClick={() => void perform(refresh, '')}>
+          <IconButton
+            label="Refresh pinned notes"
+            disabled={busy}
+            onClick={() => void perform(refresh, '')}
+          >
             <RefreshCw size={16} />
           </IconButton>
         </div>
@@ -188,8 +189,7 @@ export function PinnedNotesPage({ workspaceId }: { workspaceId: string }) {
               onKeyDown={(event) => {
                 let next = index;
                 if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
-                else if (event.key === 'ArrowLeft')
-                  next = (index + tabs.length - 1) % tabs.length;
+                else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
                 else if (event.key === 'Home') next = 0;
                 else if (event.key === 'End') next = tabs.length - 1;
                 else return;

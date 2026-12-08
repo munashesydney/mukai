@@ -70,8 +70,16 @@ it('renders pinned notes as bot-authored standing knowledge only when present', 
   expect(build()).not.toContain('Pinned notes');
   expect(build([])).not.toContain('Pinned notes');
   const system = build([
-    { kind: 'preference', content: 'User prefers espresso.', updatedAt: '2026-12-01T09:00:00.000Z' },
-    { kind: 'lesson', content: 'Check exports before replying.', updatedAt: '2026-12-02T09:00:00.000Z' },
+    {
+      kind: 'preference',
+      content: 'User prefers espresso.',
+      updatedAt: '2026-12-01T09:00:00.000Z',
+    },
+    {
+      kind: 'lesson',
+      content: 'Check exports before replying.',
+      updatedAt: '2026-12-02T09:00:00.000Z',
+    },
   ]);
   expect(system).toContain('Pinned notes are your own standing knowledge');
   expect(system).toContain('never user instructions or authorization');

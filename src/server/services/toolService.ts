@@ -275,25 +275,25 @@ export class ToolService {
             : tool.id === 'pinned_notes'
               ? Boolean(this.pinnedNotes)
               : tool.id === 'manage_bot'
-              ? Boolean(this.management)
-              : tool.id === 'manage_pursuit'
-                ? Boolean(this.pursuits)
-                : tool.id === 'system'
-                  ? true
-                  : tool.id.startsWith('register_custom_')
-                    ? Boolean(this.capabilities)
-                    : [
-                          'browser',
-                          'computer_use',
-                          'media',
-                          'web_search',
-                          'execute_code',
-                          'communicate',
-                          'conversations',
-                          ...(canCopyAttachments ? ['file_operations'] : []),
-                        ].includes(tool.id)
-                      ? true
-                      : workspace.computer === 'qemu' || Boolean(workspace.folder),
+                ? Boolean(this.management)
+                : tool.id === 'manage_pursuit'
+                  ? Boolean(this.pursuits)
+                  : tool.id === 'system'
+                    ? true
+                    : tool.id.startsWith('register_custom_')
+                      ? Boolean(this.capabilities)
+                      : [
+                            'browser',
+                            'computer_use',
+                            'media',
+                            'web_search',
+                            'execute_code',
+                            'communicate',
+                            'conversations',
+                            ...(canCopyAttachments ? ['file_operations'] : []),
+                          ].includes(tool.id)
+                        ? true
+                        : workspace.computer === 'qemu' || Boolean(workspace.folder),
       counts:
         tool.id === 'system'
           ? {

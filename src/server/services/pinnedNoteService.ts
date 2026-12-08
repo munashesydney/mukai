@@ -61,10 +61,7 @@ export class PinnedNoteService {
     }
     if (bot.id === actor.bot.id) return bot;
     if (actor.bot.isMain && bot.workspaceId === actor.bot.workspaceId) return bot;
-    throw new ApiError(
-      403,
-      'Only the workspace main bot can manage another bot’s pinned notes.',
-    );
+    throw new ApiError(403, 'Only the workspace main bot can manage another bot’s pinned notes.');
   }
   private content(value: string) {
     const content = value.trim();
@@ -102,7 +99,10 @@ export class PinnedNoteService {
     this.target(actor, note.botId);
     this.repository.update(
       noteId,
-      { content: patch.content === undefined ? undefined : this.content(patch.content), kind: patch.kind },
+      {
+        content: patch.content === undefined ? undefined : this.content(patch.content),
+        kind: patch.kind,
+      },
       new Date().toISOString(),
     );
     return this.repository.find(noteId)!;

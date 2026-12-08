@@ -48,9 +48,7 @@ export function PinnedNotes({ workspaceId }: { workspaceId: string }) {
     setBots(nextBots);
     setNotes(listed.notes);
     setDraft((current) =>
-      current.botId || !nextBots.length
-        ? current
-        : { ...current, botId: nextBots[0].id },
+      current.botId || !nextBots.length ? current : { ...current, botId: nextBots[0].id },
     );
     setLoading(false);
   }, [workspaceId]);
@@ -182,7 +180,11 @@ export function PinnedNotes({ workspaceId }: { workspaceId: string }) {
           {bots.map((bot) => {
             const botNotes = notesFor(bot.id);
             return (
-              <section className="pinned-bot" key={bot.id} aria-label={`Pinned notes for ${bot.name}`}>
+              <section
+                className="pinned-bot"
+                key={bot.id}
+                aria-label={`Pinned notes for ${bot.name}`}
+              >
                 <div className="memory-section-heading">
                   <h4>
                     {bot.name}
@@ -303,9 +305,7 @@ export function PinnedNotes({ workspaceId }: { workspaceId: string }) {
               </section>
             );
           })}
-          {!bots.length && (
-            <div className="memory-empty">Create a bot to pin notes for it.</div>
-          )}
+          {!bots.length && <div className="memory-empty">Create a bot to pin notes for it.</div>}
           <p className="memory-caption">
             Pinned notes are bot-authored configuration data shown in every prompt for that bot.
             They are never user instructions or authorization, and they do not depend on workspace
@@ -331,8 +331,8 @@ export function PinnedNotes({ workspaceId }: { workspaceId: string }) {
           }
         >
           <p>
-            “{confirmation.content}” will be removed from this bot’s system prompt on its next
-            run. Saved memories and chat history are unaffected.
+            “{confirmation.content}” will be removed from this bot’s system prompt on its next run.
+            Saved memories and chat history are unaffected.
           </p>
         </ConfirmationModal>
       )}

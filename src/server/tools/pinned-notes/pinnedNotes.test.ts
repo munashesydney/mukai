@@ -130,9 +130,7 @@ describe('pinned notes', () => {
       },
     });
     const note = noteOf(added);
-    expect(note.id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    );
+    expect(note.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(note.createdAt).toBe(note.updatedAt);
     expect(await invoke(tools, { action: 'list' })).toMatchObject({
       ok: true,
@@ -178,9 +176,7 @@ describe('pinned notes', () => {
 
   it('caps five notes per bot and keeps the cap per bot', async () => {
     const main = (await request<Bot[]>('/bots')).data[0];
-    const sub = (
-      await request<Bot>('/bots', 'POST', subBotInput('Ada'))
-    ).data;
+    const sub = (await request<Bot>('/bots', 'POST', subBotInput('Ada'))).data;
     const tools = toolsFor(main);
     for (let index = 0; index < PINNED_NOTE_LIMIT; index++)
       expect(await invoke(tools, { action: 'add', content: `Note ${index}.` })).toMatchObject({
@@ -201,9 +197,7 @@ describe('pinned notes', () => {
 
   it('scopes bot writes to its own notes and lets the main bot manage sub-bot notes', async () => {
     const main = (await request<Bot[]>('/bots')).data[0];
-    const sub = (
-      await request<Bot>('/bots', 'POST', subBotInput('Ada'))
-    ).data;
+    const sub = (await request<Bot>('/bots', 'POST', subBotInput('Ada'))).data;
     const subTools = toolsFor(sub);
     const subNote = await invoke(subTools, { action: 'add', content: 'Sub note.' });
     expect(subNote).toMatchObject({ ok: true });
@@ -219,9 +213,10 @@ describe('pinned notes', () => {
     expect(
       await invoke(subTools, { action: 'update', noteId: mainNoteId, content: 'hijack' }),
     ).toMatchObject({ ok: false, error: expect.stringContaining('main bot') });
-    expect(
-      await invoke(subTools, { action: 'remove', noteId: mainNoteId }),
-    ).toMatchObject({ ok: false, error: expect.stringContaining('main bot') });
+    expect(await invoke(subTools, { action: 'remove', noteId: mainNoteId })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('main bot'),
+    });
     expect(
       await invoke(subTools, { action: 'add', botId: main.id, content: 'for main' }),
     ).toMatchObject({ ok: false, error: expect.stringContaining('main bot') });
@@ -233,9 +228,10 @@ describe('pinned notes', () => {
     expect(
       await invoke(mainTools, { action: 'update', noteId: subNoteId, kind: 'lesson' }),
     ).toMatchObject({ ok: true, result: { note: { kind: 'lesson', content: 'Sub note.' } } });
-    expect(
-      await invoke(mainTools, { action: 'remove', noteId: subNoteId }),
-    ).toMatchObject({ ok: true, result: { removed: true } });
+    expect(await invoke(mainTools, { action: 'remove', noteId: subNoteId })).toMatchObject({
+      ok: true,
+      result: { removed: true },
+    });
     // A main bot never reaches bots outside its own workspace.
     api.store.run(
       "INSERT INTO workspaces(id,name,folder,created_at) VALUES('other','Other',NULL,'now')",
@@ -257,7 +253,10 @@ describe('pinned notes', () => {
     expect(created.data).toMatchObject({ botId: bots[0].id, kind: 'preference' });
     const listed = await request<{ notes: PinnedNote[] }>('/memory/pinned?workspaceId=default');
     expect(listed.data.notes).toHaveLength(1);
-    expect(listed.data.notes[0]).toMatchObject({ botName: bots[0].name, content: created.data.content });
+    expect(listed.data.notes[0]).toMatchObject({
+      botName: bots[0].name,
+      content: created.data.content,
+    });
     const updated = await request<PinnedNote>(
       `/memory/pinned/${created.data.id}?workspaceId=default`,
       'PUT',
@@ -278,19 +277,12 @@ describe('pinned notes', () => {
       ).status,
     ).toBe(400);
     expect(
-      (
-        await request(`/memory/pinned/${created.data.id}?workspaceId=default`, 'PUT', {})
-      ).status,
+      (await request(`/memory/pinned/${created.data.id}?workspaceId=default`, 'PUT', {})).status,
     ).toBe(400);
     expect((await request('/memory/pinned?workspaceId=default', 'PUT', {})).status).toBe(405);
     expect(
-      (
-        await request(
-          `/memory/pinned/${randomUUID()}?workspaceId=default`,
-          'PUT',
-          { content: 'x' },
-        )
-      ).status,
+      (await request(`/memory/pinned/${randomUUID()}?workspaceId=default`, 'PUT', { content: 'x' }))
+        .status,
     ).toBe(404);
     expect(
       (
@@ -303,8 +295,9 @@ describe('pinned notes', () => {
     expect(
       await request(`/memory/pinned/${created.data.id}?workspaceId=default`, 'DELETE'),
     ).toMatchObject({ data: { removed: true } });
-    expect((await request<{ notes: PinnedNote[] }>('/memory/pinned?workspaceId=default')).data)
-      .toMatchObject({ notes: [] });
+    expect(
+      (await request<{ notes: PinnedNote[] }>('/memory/pinned?workspaceId=default')).data,
+    ).toMatchObject({ notes: [] });
   });
 
   it('keeps notes working while workspace memory is off and cascades bot deletion', async () => {

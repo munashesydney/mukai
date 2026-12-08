@@ -32,7 +32,7 @@ execution tools are reachable through MCP.
 | `list_workspaces`     | Discover workspace IDs.                                    |
 | `list_bots`           | Discover bot IDs in a workspace.                           |
 | `list_conversations`  | List private, bot, or all conversations.                   |
-| `read_conversation`   | Read saved messages (newest last, bounded).                 |
+| `read_conversation`   | Read saved messages (newest last, bounded).                |
 | `list_artifacts`      | List files a bot or conversation produced (metadata only). |
 | `list_tools`          | List the tool families available to bots in a workspace.   |
 | `send_message`        | Send to a bot's primary chat or a conversation.            |
